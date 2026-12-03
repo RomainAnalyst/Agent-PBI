@@ -1,4 +1,4 @@
-# 12. Comparer deux versions
+# 9. Avancé — Comparer deux versions
 
 **Fichiers** : les huit fichiers suivants de chaque export, préfixés `A_` (ancienne version)
 et `B_` (nouvelle version) avant envoi : `01_Tables.csv`, `02_Colonnes.csv`, `03_Mesures.csv`,
@@ -10,7 +10,6 @@ et `B_` (nouvelle version) avant envoi : `01_Tables.csv`, `02_Colonnes.csv`, `03
 L'assistant IA ne distingue pas deux fichiers de même nom : renommer avant de les joindre.
 `09_Roles_RLS.csv` n'existe que si le modèle contient des rôles.
 
-Voir les [règles communes](../PROMPTS.md#règles-communes-à-tous-les-prompts).
 
 ```
 # Rôle et contexte

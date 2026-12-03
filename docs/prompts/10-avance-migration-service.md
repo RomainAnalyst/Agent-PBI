@@ -1,4 +1,4 @@
-# 13. Préparer la migration Report Server vers le service Power BI
+# 10. Avancé — Migration Report Server vers le service Power BI
 
 **Fichiers** : `00_Modele.csv`, `<Rapport>.model.json`, `04_Partitions_PowerQuery.csv`,
 `08_ExpressionsPartagees.csv`, `12_SourcesDonnees.csv`
@@ -9,7 +9,6 @@
 L'export depuis Power BI Desktop for Report Server est NON TESTÉ de bout en bout (`docs/COMPATIBILITE.md`).
 `08_ExpressionsPartagees.csv` n'existe que si le modèle contient des expressions partagées.
 
-Voir les [règles communes](../PROMPTS.md#règles-communes-à-tous-les-prompts).
 
 ```
 # Rôle et contexte
