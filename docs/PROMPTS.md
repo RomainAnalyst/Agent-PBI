@@ -40,6 +40,7 @@ Règles de réponse :
 | 8 | [Avancé — Script de nettoyage réversible](prompts/08-avance-script-nettoyage.md) | Scripts Tabular Editor de marquage / retour arrière | 4 fichiers |
 | 9 | [Avancé — Comparer deux versions](prompts/09-avance-comparer-versions.md) | Note de version entre deux exports | fichiers préfixés `A_` et `B_` |
 | 10 | [Avancé — Migration Report Server → service](prompts/10-avance-migration-service.md) | Préparer la migration vers le service Power BI | 5 fichiers |
+| 11 | [Assistant de création](prompts/11-assistant-creation.md) | Questions libres : expliquer une mesure, corriger un résultat, écrire du DAX / M, créer une table | `<Rapport>.model.json` (+ `Dependances_Objets.csv`, `22_Champs_Visuels.csv` facultatifs) |
 
 Correspondance avec l'ancienne bibliothèque (14 prompts) : 1 = nouveau + ancien 11 ;
 2 = anciens 1 + 7 ; 3 = ancien 4 ; 4 = anciens 2 + 5 + 9 ; 5 = anciens 3a + 3b ;
@@ -57,7 +58,7 @@ contrôlé par `tests/Invoke-Tests.ps1` :
 3. **un seul** bloc de code, dont le contenu est le corps copié (quatre accents
    graves si le corps contient lui-même des blocs de code, comme le prompt 8).
 
-Le corps suit toujours le même plan : **Objectif** (1 phrase) → **Fichiers** →
+Le corps suit toujours le même plan (sauf le prompt 11, conversationnel : un message d'accueil, puis le format « En bref / Détail / Code / À vérifier » à chaque question) : **Objectif** (1 phrase) → **Fichiers** →
 **Ce que tu fais** (3 à 5 étapes) → **Format de réponse**, qui commence par
 « En bref » (3 lignes) et se termine par « À vérifier » (3 puces maximum).
 Viser 250 à 400 mots : un prompt plus long est moins bien suivi par l'IA.
