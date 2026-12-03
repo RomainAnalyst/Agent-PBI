@@ -19,6 +19,16 @@
     N'affiche pas le menu interactif de choix de prompt a la fin (utilise pour
     les executions automatisees, ex. tests\Invoke-Tests.ps1).
 
+.PARAMETER FichierResultat
+    Si fourni, le chemin complet du dossier de sortie y est ecrit (UTF-8 sans
+    BOM) une fois l'export termine avec succes. Le fichier est supprime au
+    demarrage : s'il n'existe pas a la fin, l'export a echoue. Utilise par
+    l'interface graphique (src\ui_backend.py), qui ne doit jamais deviner le
+    dossier produit.
+
+.NOTES
+    Code de retour : 0 si l'export est complet (Resume.md ecrit), 1 sinon.
+
 .EXEMPLES
     powershell -ExecutionPolicy Bypass -File .\Export-PowerBIMetadata-Full.ps1
     powershell -ExecutionPolicy Bypass -File .\Export-PowerBIMetadata-Full.ps1 -BimPath "C:\...\Model.bim"
@@ -34,11 +44,17 @@ param(
     [switch]$SkipReport,
     [switch]$SkipDmv,
     [switch]$SansOuverture,
-    [switch]$SansMenu
+    [switch]$SansMenu,
+    [string]$FichierResultat   = ""
 )
+
+# Un fichier resultat laisse par un run precedent ne doit jamais faire croire
+# a un succes : il n'est recree qu'a la toute fin d'un export reussi.
+if ($FichierResultat -and (Test-Path $FichierResultat)) { Remove-Item $FichierResultat -Force }
 
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $port = $null; $database = $null; $conn = $null; $calcDep = $null; $storageTables = $null
+$segments = $null; $colonnesStockage = $null; $card = $null; $cleanVol = $null   # DMV reutilisees par l'etape 5
 $asCtx = $null       # contexte de requete Analysis Services (ADOMD ou ADODB)
 $ProduitPBI = ""     # "Power BI Desktop" ou "Power BI Desktop for Report Server"
 $script:AsResolveDir        = $null    # dossier de recherche courant du gestionnaire AssemblyResolve
@@ -72,7 +88,7 @@ function Get-ErrDetail { param($Ex)
 # ADOMD.NET reference des assemblies satellites (ex. Microsoft.Identity.Client,
 # alias MSAL) que le probing .NET standard ne trouve pas quand elles sont a
 # cote de la DLL ADOMD plutot que dans le GAC ou le dossier de l'executable
-# hote. VERIFIE : cas constate sur poste d'entreprise verrouille (Add-Type sur l'ADOMD echoue
+# hote. VERIFIE : cas constate sur poste Enedis (Add-Type sur l'ADOMD echoue
 # avec une ReflectionTypeLoadException faute de resoudre MSAL 4.65.0.0, alors
 # que Microsoft.Identity.Client.dll est bien present dans le meme dossier).
 # Ce gestionnaire la fournit en la cherchant dans $script:AsResolveDir (mis a
@@ -96,7 +112,7 @@ function Register-AsResolveHandler {
         if ($candidats.Count -eq 0) { return $null }
         try {
             # LoadFrom tolere un numero de version different de celui demande --
-            # ADOMD s'en contente generalement (cas MSAL constate sur poste d'entreprise verrouille).
+            # ADOMD s'en contente generalement (cas MSAL constate sur poste Enedis).
             $asm = [System.Reflection.Assembly]::LoadFrom($candidats[0])
             # PIEGE PS : "if ($script:AsDiag)" sur une List[string] VIDE vaut
             # $false (verite d'une collection = son Count, pas sa nullite) --
@@ -116,7 +132,7 @@ function Register-AsResolveHandler {
 function Open-AsContext { param([string]$Port)
 
     # $script:AsDiag journalise chaque chemin/provider essaye et pourquoi il a
-    # echoue, pour diagnostiquer un poste d'entreprise verrouille ou aucun backend ne
+    # echoue, pour diagnostiquer un poste (ex. Enedis) ou aucun backend ne
     # repond alors que le correctif ADOMD fonctionne sur un autre poste (Store).
     # NON TESTE sur poste Report Server : dossier d'installation issu de la
     # documentation Microsoft, aucun poste disponible pour le confirmer.
@@ -186,7 +202,7 @@ function Open-AsContext { param([string]$Port)
         $dllDir = Split-Path $dll.FullName -Parent
 
         # MSAL (Microsoft.Identity.Client) : dependance d'ADOMD non resolue par
-        # le probing standard sur certains postes d'entreprise alors qu'elle est
+        # le probing standard sur certains postes (Enedis) alors qu'elle est
         # bien presente a cote de l'ADOMD. Journalise sa version pour comparer
         # a celle demandee au chargement (visible dans le message d'echec).
         $msal = Get-ChildItem $dllDir -Filter "Microsoft.Identity.Client.dll" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -307,83 +323,12 @@ function Find-PbixParNom {
     return $trouves[0].FullName
 }
 
-# Liste les CSV cites dans la ligne "Fichiers" d'un prompt qui n'existent pas
-# dans le dossier d'export.
-function Get-CsvManquants {
-    param([string]$Fichiers, [string]$Dossier)
-    $manq = @()
-    foreach ($m in [regex]::Matches($Fichiers, '[\w\-]+\.csv')) {
-        if (-not (Test-Path (Join-Path $Dossier $m.Value))) { $manq += $m.Value }
-    }
-    return $manq
-}
-
-# Retire les accents d'une chaine -- reserve a l'affichage console (cp850),
-# jamais aux fichiers produits qui peuvent garder les accents.
-function Remove-Diacritiques {
-    param([string]$Texte)
-    if (-not $Texte) { return $Texte }
-    $forme = $Texte.Normalize([System.Text.NormalizationForm]::FormD)
-    $sb = New-Object System.Text.StringBuilder
-    foreach ($c in $forme.ToCharArray()) {
-        $cat = [System.Globalization.CharUnicodeInfo]::GetUnicodeCategory($c)
-        if ($cat -ne [System.Globalization.UnicodeCategory]::NonSpacingMark) { [void]$sb.Append($c) }
-    }
-    return $sb.ToString().Normalize([System.Text.NormalizationForm]::FormC)
-}
-
-# Lit docs\PROMPTS.md et docs\prompts\*.md pour batir la liste des prompts
-# disponibles. Renvoie un tableau vide si le dossier docs n'est pas present
-# (deploiement partiel) plutot que d'echouer.
-function Get-PromptsDisponibles {
-    param([string]$RepoRoot)
-    $indexPath  = Join-Path $RepoRoot "docs\PROMPTS.md"
-    $promptsDir = Join-Path $RepoRoot "docs\prompts"
-    if (-not (Test-Path $indexPath) -or -not (Test-Path $promptsDir)) { return @() }
-
-    $indexTexte    = Get-Content $indexPath -Raw -Encoding UTF8
-    $reglesCommunes = ""
-    if ($indexTexte -match '(?s)```\r?\n(.*?)\r?\n```') { $reglesCommunes = $Matches[1] }
-
-    $resultat = @()
-    $fichiersPrompt = Get-ChildItem $promptsDir -Filter "*.md" | Sort-Object Name
-    foreach ($f in $fichiersPrompt) {
-        $texte = Get-Content $f.FullName -Raw -Encoding UTF8
-        $lignes = $texte -split "\r?\n"
-
-        $titre = ($lignes | Where-Object { $_.Trim() } | Select-Object -First 1) -replace '^#\s*', '' -replace '^\d+[a-zA-Z]?\.\s*', ''
-
-        $fichiers = ""
-        for ($i = 0; $i -lt $lignes.Count; $i++) {
-            if ($lignes[$i] -match '^\*\*Fichiers\*\*\s*:?\s*(.*)$') {
-                $morceaux = @($Matches[1])
-                $j = $i + 1
-                while ($j -lt $lignes.Count -and $lignes[$j].Trim()) { $morceaux += $lignes[$j]; $j++ }
-                $fichiers = (($morceaux -join ' ') -replace '`', '').Trim()
-                break
-            }
-        }
-
-        $corps = ""
-        if ($texte -match '(?s)```\r?\n(.*?)\r?\n```') { $corps = $Matches[1] }
-
-        $resultat += [PSCustomObject]@{
-            # Pas de cast [int] : un identifiant comme "3a" (prompts 03a/03b,
-            # scission d'un meme prompt) n'est pas un entier valide.
-            Numero         = ($f.BaseName -replace '^0*(\d+[a-zA-Z]?).*', '$1')
-            Titre          = $titre
-            TitreConsole   = Remove-Diacritiques $titre
-            Fichiers       = $fichiers
-            FichiersConsole = Remove-Diacritiques $fichiers
-            Corps          = $corps
-            ReglesCommunes = $reglesCommunes
-        }
-    }
-    return $resultat
-}
+# Construction des prompts (Get-PromptsDisponibles, New-TextePrompt...) :
+# source unique partagee avec l'interface graphique (src\Get-Prompt.ps1).
+. (Join-Path $PSScriptRoot 'Prompts.ps1')
 
 # Menu console : affiche la liste des prompts et copie dans le presse-papier
-# celui choisi (regles communes + fichiers requis + corps du prompt).
+# celui choisi (texte construit par New-TextePrompt, src\Prompts.ps1).
 function Show-MenuPrompts {
     param($Prompts, [string]$OutputFolder, [string]$RepoRoot)
     if (-not $Prompts -or $Prompts.Count -eq 0) {
@@ -404,33 +349,19 @@ function Show-MenuPrompts {
     while ($true) {
         $choix = Read-Host "`nNumero du prompt (0 pour quitter)"
         if (-not $choix -or $choix.Trim() -eq '0') { break }
-        $p = $Prompts | Where-Object { "$($_.Numero)" -eq $choix.Trim() }
-        if (-not $p) { Write-Host "Choix invalide." -ForegroundColor Red; continue }
+        $p = @($Prompts | Where-Object { "$($_.Numero)" -eq $choix.Trim() })
+        if ($p.Count -ne 1) { Write-Host "Choix invalide." -ForegroundColor Red; continue }
 
-        $texte = New-Object System.Text.StringBuilder
-        [void]$texte.AppendLine($p.ReglesCommunes.Trim())
-        [void]$texte.AppendLine("")
-        [void]$texte.AppendLine("Fichiers requis (dans $OutputFolder) : $($p.Fichiers)")
-        [void]$texte.AppendLine("")
-        [void]$texte.AppendLine($p.Corps.Trim())
-        $contenu = $texte.ToString()
-
-        # Remplacement des balises <STANDARD_VERSION> / <TEMPLATE_INFO> par le
-        # contenu de config\standard-reference.json (evite toute recherche
-        # SharePoint par l'IA : le fichier local fait autorite).
-        $refPath = Join-Path $RepoRoot "config\standard-reference.json"
-        if (Test-Path $refPath) {
-            $refStandard = Get-Content $refPath -Raw -Encoding UTF8 | ConvertFrom-Json
-            $texteStandard  = "$($refStandard.standardNom) v$($refStandard.standardVersion) ($($refStandard.standardDate))"
-            $texteTemplate  = "$($refStandard.templateNom) v$($refStandard.templateVersion) (Regle $($refStandard.regleDocumentation))"
-            $contenu = $contenu.Replace('<STANDARD_VERSION>', $texteStandard).Replace('<TEMPLATE_INFO>', $texteTemplate)
-        } else {
-            Write-Host "      (config\standard-reference.json introuvable -- balises <STANDARD_VERSION>/<TEMPLATE_INFO> non remplacees.)" -ForegroundColor DarkYellow
+        try {
+            $contenu = New-TextePrompt $p[0] $OutputFolder $RepoRoot
+        } catch {
+            Write-Host "ERREUR : $($_.Exception.Message) Rien n'a ete copie." -ForegroundColor Red
+            continue
         }
 
         try {
             Set-Clipboard -Value $contenu
-            Write-Host "Prompt '$($p.TitreConsole)' copie dans le presse-papier." -ForegroundColor Green
+            Write-Host "Prompt '$($p[0].TitreConsole)' copie dans le presse-papier." -ForegroundColor Green
         } catch {
             $secours = Join-Path $OutputFolder "Prompt_Choisi.txt"
             [System.IO.File]::WriteAllText($secours, $contenu, (New-Object System.Text.UTF8Encoding($false)))
@@ -461,6 +392,47 @@ $ReportName   = Get-SafeName $ReportName
 $OutputFolder = Join-Path $OutputFolder $ReportName
 if (-not (Test-Path $OutputFolder)) { New-Item -ItemType Directory -Path $OutputFolder -Force | Out-Null }
 Write-Host "-> Rapport : $ReportName" -ForegroundColor Green
+
+# --- Purge des fichiers d'un export precedent ----------------------
+# Le dossier de sortie est reutilise d'un export a l'autre. Un fichier que
+# cet export ne regenere pas (DMV indisponibles, couche rapport absente,
+# section supprimee du modele) resterait sinon en place : Resume.md le
+# listerait et l'IA analyserait des donnees perimees, melangees aux
+# nouvelles. Seuls les fichiers que ce script produit sont supprimes (liste
+# explicite, aucun motif generique). Le .bim n'est supprime que s'il doit
+# etre regenere par Tabular Editor : un -BimPath fourni est toujours garde,
+# et un echec de Tabular Editor ne peut plus laisser analyser l'ancien .bim.
+$FichiersProduits = @(
+    '00_Modele.csv', '01_Tables.csv', '02_Colonnes.csv', '03_Mesures.csv',
+    '04_Partitions_PowerQuery.csv', '05_Relations.csv', '06_Hierarchies.csv',
+    '07_GroupesDeCalcul.csv', '08_ExpressionsPartagees.csv', '09_Roles_RLS.csv',
+    '10_Perspectives.csv', '11_Traductions.csv', '12_SourcesDonnees.csv',
+    '13_Annotations.csv', '14_QueryGroups.csv',
+    '20_Pages.csv', '21_Visuels.csv', '22_Champs_Visuels.csv', '23_Filtres.csv',
+    '24_Champs_NonUtilises.csv',
+    'DMV_Dependances.csv', 'DMV_Tables_NbLignes.csv', 'DMV_Colonnes_Memoire.csv',
+    'DMV_Colonnes_Cardinalite.csv',
+    'Sources_Par_Table.csv', 'Schema_Relations.svg', 'Volumetrie_Propre.csv',
+    'Nettoyage_Objets.csv', 'Dependances_Objets.csv', 'Diagnostic_IA.md',
+    "$ReportName.model.json", "$ReportName.report.json",
+    'Resume.md', 'Prompt_Choisi.txt'
+)
+if (-not $BimPath) { $FichiersProduits += "$ReportName.bim" }
+$verrouilles = @()
+foreach ($nomFichier in $FichiersProduits) {
+    $cible = Join-Path $OutputFolder $nomFichier
+    if (-not (Test-Path -LiteralPath $cible)) { continue }
+    # Un -BimPath qui pointerait dans le dossier de sortie n'est jamais touche.
+    if ($BimPath -and ([System.IO.Path]::GetFullPath($cible) -eq [System.IO.Path]::GetFullPath($BimPath))) { continue }
+    try { Remove-Item -LiteralPath $cible -Force -ErrorAction Stop }
+    catch { $verrouilles += $nomFichier }
+}
+if ($verrouilles.Count -gt 0) {
+    Write-Host "ERREUR : fichiers d'un export precedent impossibles a remplacer (ouverts dans Excel ou un autre programme ?) :" -ForegroundColor Red
+    foreach ($v in $verrouilles) { Write-Host "   $v" -ForegroundColor Red }
+    Write-Host "Fermez-les puis relancez l'export." -ForegroundColor Red
+    exit 1
+}
 
 # ==================================================================
 # ETAPE 1 : generation du Model.bim via Tabular Editor 2
@@ -493,7 +465,7 @@ if (-not $BimPath) {
     }
     if (-not $TabularEditorPath -or -not (Test-Path $TabularEditorPath)) {
         Write-Host "ERREUR : TabularEditor.exe introuvable. Utilise -TabularEditorPath." -ForegroundColor Red
-        return
+        exit 1
     }
     Write-Host "-> Tabular Editor : $TabularEditorPath" -ForegroundColor Green
 
@@ -543,7 +515,7 @@ if (-not $BimPath) {
     }
     if (-not $port) {
         Write-Host "ERREUR : Power BI Desktop n'est pas ouvert (ou port introuvable)." -ForegroundColor Red
-        return
+        exit 1
     }
     Write-Host "-> Port detecte : $port" -ForegroundColor Green
     Write-Host "-> Produit detecte : $ProduitPBI" -ForegroundColor Green
@@ -564,7 +536,7 @@ if (-not $BimPath) {
     }
     if (-not $database) {
         Write-Host "ERREUR : impossible de determiner le nom de la base." -ForegroundColor Red
-        return
+        exit 1
     }
     Write-Host "-> Base detectee : $database" -ForegroundColor Green
 
@@ -574,13 +546,13 @@ if (-not $BimPath) {
     & $TabularEditorPath "localhost:$port" "$database" -B "$BimPath" 2>&1 | ForEach-Object { Write-Host "   $_" -ForegroundColor DarkGray }
     if (-not (Test-Path $BimPath)) {
         Write-Host "ERREUR : fichier .bim non genere." -ForegroundColor Red
-        return
+        exit 1
     }
 }
 
 if (-not (Test-Path $BimPath)) {
     Write-Host "ERREUR : fichier .bim introuvable ($BimPath)" -ForegroundColor Red
-    return
+    exit 1
 }
 
 # ==================================================================
@@ -618,7 +590,7 @@ try {
 }
 if ($null -eq $bim) {
     Write-Host "ERREUR : le fichier .bim n'a pas pu etre analyse." -ForegroundColor Red
-    return
+    exit 1
 }
 $mdl = $bim.model
 
@@ -677,7 +649,7 @@ function Get-NatureDirecte { param([string]$Type, [string]$Expr)
     if ($Type -eq 'calculated') { return "Table calcul${e}e DAX" }
     if ($Expr -match 'Web\.Contents' -and $Expr -match 'Excel\.Workbook') { return 'Fichier Excel' }
     if ($Expr -match 'Web\.Contents' -and $Expr -match 'Csv\.Document') { return 'Fichier CSV' }
-    if ($Expr -match 'Table\.FromRows' -and $Expr -match 'Binary\.FromText') { return "Table saisie dans le mod${e}le" }
+    if ($Expr -match 'Table\.FromRows' -and $Expr -match 'Binary\.FromText') { return "Table saisie dans le mod$([char]0xE8)le" }
     if ($Expr -match 'Odbc\.DataSource') { return 'Base ODBC' }
     if ($Expr -match 'SharePoint\.Files') { return 'Dossier SharePoint' }
     if ($Expr -match 'Sql\.Database') { return 'Base SQL Server' }
@@ -882,7 +854,7 @@ $vides  = New-Object System.Collections.Generic.List[string]
 if ($tables.Count -eq 0) {
     Write-Host "ERREUR : aucune table lue dans le .bim - analyse interrompue." -ForegroundColor Red
     Write-Host "         Le fichier est peut-etre tronque ou dans un format inattendu." -ForegroundColor Red
-    return
+    exit 1
 }
 Write-Host "   $($tables.Count) tables lues" -ForegroundColor DarkGray
 
@@ -1301,11 +1273,48 @@ $doc = [ordered]@{
     queryGroups       = @(@(P $mdl 'queryGroups' @()) | ForEach-Object { P $_ 'folder' })
 }
 
+# Indentation legere (1 espace par niveau) d'un JSON compact. L'indentation
+# native de ConvertTo-Json (PS 5.1) aligne chaque valeur sur des dizaines
+# d'espaces : la moitie du fichier en blancs, constate sur un modele reel
+# (500 000 caracteres dont 253 000 d'espaces). L'assistant IA cessait alors de
+# lire le fichier aux trois quarts et signalait des tables, relations et roles
+# "absents". Le contenu est identique ; les chaines sont recopiees telles quelles.
+function Format-JsonLeger { param([string]$Json)
+    $sb = New-Object System.Text.StringBuilder ([int]($Json.Length * 1.3))
+    $niv = 0; $dansChaine = $false; $echap = $false
+    $c = $Json.ToCharArray(); $n = $c.Length
+    for ($i = 0; $i -lt $n; $i++) {
+        $ch = $c[$i]
+        if ($dansChaine) {
+            [void]$sb.Append($ch)
+            if ($echap) { $echap = $false }
+            elseif ($ch -eq [char]'\') { $echap = $true }
+            elseif ($ch -eq [char]'"') { $dansChaine = $false }
+        } elseif ($ch -eq [char]'"') {
+            $dansChaine = $true; [void]$sb.Append($ch)
+        } elseif ($ch -eq [char]'{' -or $ch -eq [char]'[') {
+            [void]$sb.Append($ch)
+            if ($i + 1 -lt $n -and ($c[$i + 1] -eq [char]'}' -or $c[$i + 1] -eq [char]']')) { [void]$sb.Append($c[$i + 1]); $i++ }
+            else { $niv++; [void]$sb.Append("`n").Append(' ', $niv) }
+        } elseif ($ch -eq [char]'}' -or $ch -eq [char]']') {
+            $niv--; [void]$sb.Append("`n").Append(' ', [math]::Max($niv, 0)).Append($ch)
+        } elseif ($ch -eq [char]',') {
+            [void]$sb.Append(",`n").Append(' ', $niv)
+        } elseif ($ch -eq [char]':') {
+            [void]$sb.Append(': ')
+        } else {
+            [void]$sb.Append($ch)
+        }
+    }
+    return $sb.ToString()
+}
+
 $jsonOut = Join-Path $OutputFolder "$ReportName.model.json"
-$txt = $doc | ConvertTo-Json -Depth 12
+$txt = $doc | ConvertTo-Json -Depth 12 -Compress
 # ConvertTo-Json (PS 5.1) echappe les non-ASCII en \uXXXX : on les restitue.
 # Le lookbehind evite de toucher un "\\u" litteral present dans du code DAX/M.
 $txt = [regex]::Replace($txt, '(?<!\\)\\u(?<c>[0-9a-fA-F]{4})', { param($m) [char][int]::Parse($m.Groups['c'].Value, 'HexNumber') })
+$txt = Format-JsonLeger $txt
 [System.IO.File]::WriteAllText($jsonOut, $txt, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host ("   OK  {0,-36} {1,5:N0} Ko" -f "$ReportName.model.json", ((Get-Item $jsonOut).Length / 1KB)) -ForegroundColor DarkGray
 
@@ -1353,11 +1362,17 @@ if (-not $SkipDmv -and $port) {
                 $out = Invoke-AsQuery $asCtx $dmvs[$k]
                 if ($k -eq 'DMV_Dependances.csv') { $calcDep = $out }
                 if ($k -eq 'DMV_Tables_NbLignes.csv') { $storageTables = $out }
+                if ($k -eq 'DMV_Colonnes_Memoire.csv') { $segments = $out }
                 Save $k $out | Out-Null
             } catch {
                 Write-Host ("   KO  {0,-36} {1}" -f $k, $_.Exception.Message) -ForegroundColor DarkYellow
             }
         }
+
+        # Taille des dictionnaires par colonne, pour Nettoyage_Objets.csv (etape
+        # 5). Facultatif : sans elle, seul le poids des segments est compte.
+        try { $colonnesStockage = Invoke-AsQuery $asCtx 'SELECT * FROM $SYSTEM.DISCOVER_STORAGE_TABLE_COLUMNS' }
+        catch { Write-Host "   (taille des dictionnaires non lue : $($_.Exception.Message))" -ForegroundColor DarkGray }
 
         try {
             $card = Get-CardinaliteColonnes `
@@ -1376,14 +1391,20 @@ if (-not $SkipDmv -and $port) {
         # d'inventaire documentee dans le prompt 3a).
         if ($storageTables) {
             try {
+                # Nom de table lisible : DIMENSION_NAME (nom du modele) plutot
+                # que TABLE_ID, qui porte un suffixe technique "Ventes (123)" et
+                # ne se rapproche donc pas des noms de 01_Tables.csv. Une ligne
+                # par table (la plus grande valeur si le moteur en renvoie plusieurs).
+                # A VALIDER sur poste reel : colonnes DMV non verifiees ici.
                 $cleanVol = @($storageTables | Where-Object {
                     $tid = [string](P $_ 'TABLE_ID' '')
                     $tid -and $tid -notmatch '^[HRU]\$'
                 } | ForEach-Object {
-                    [pscustomobject]@{
-                        Table        = P $_ 'TABLE_ID' ''
-                        NombreLignes = [int64](P $_ 'ROWS_COUNT' 0)
-                    }
+                    $nomT = [string](P $_ 'DIMENSION_NAME' '')
+                    if (-not $nomT) { $nomT = ([string](P $_ 'TABLE_ID' '')) -replace '\s\(\d+\)$', '' }
+                    [pscustomobject]@{ Table = $nomT; NombreLignes = [int64](P $_ 'ROWS_COUNT' 0) }
+                } | Group-Object Table | ForEach-Object {
+                    [pscustomobject]@{ Table = $_.Name; NombreLignes = [int64](($_.Group | Measure-Object NombreLignes -Maximum).Maximum) }
                 } | Sort-Object -Property NombreLignes -Descending)
                 Save "Volumetrie_Propre.csv" $cleanVol | Out-Null
             } catch {
@@ -1395,7 +1416,7 @@ if (-not $SkipDmv -and $port) {
         Write-Host "-> DMV ignorees : ni ADOMD.NET ni le provider MSOLAP n'ont repondu." -ForegroundColor DarkYellow
         Write-Host "   Le graphe de dependances sera deduit du texte des expressions." -ForegroundColor DarkYellow
         # Diagnostic pour identifier la variante en cause sur un poste ou ce
-        # correctif ne suffit pas (poste d'entreprise verrouille) alors qu'il fonctionne ailleurs
+        # correctif ne suffit pas (ex. Enedis) alors qu'il fonctionne ailleurs
         # (ex. variante Store) : chemins/DLL/providers essayes et raison de
         # chaque echec.
         if ($script:AsDiag -and $script:AsDiag.Count -gt 0) {
@@ -1464,6 +1485,8 @@ $rowFiltr  = @()
 $rowUnused = @()
 $usedRefs  = New-Object System.Collections.Generic.HashSet[string]
 $srcDep    = ""
+$graph     = @{}
+$layout    = $null
 
 if (-not $SkipReport) {
 
@@ -1502,83 +1525,120 @@ if (-not $SkipReport) {
         if (-not $layout) { Write-Host "-> Dossier .pbip : structure rapport non reconnue." -ForegroundColor DarkYellow }
     }
 
-    # --- 4b. Source : fichier .pbix ---
+    # --- 4b. Source : Cache local TempSaves (Contournement OneDrive) ou fichier .pbix ---
     if (-not $layout) {
-        if (-not $PbixPath) {
-            # Le chemin figure dans la ligne de commande quand le rapport a ete
-            # ouvert par double-clic ou depuis l'explorateur.
-            try {
-                $cl = (Get-CimInstance Win32_Process -Filter "Name='PBIDesktop.exe'" -ErrorAction SilentlyContinue |
-                       Where-Object { $_.CommandLine -match '\.pbix' } | Select-Object -First 1).CommandLine
-                if ($cl -match '"(?<p>[^"]+\.pbix)"') { $PbixPath = $Matches['p'] }
-                elseif ($cl -match '(?<p>[A-Za-z]:\\[^"]+\.pbix)') { $PbixPath = $Matches['p'] }
-            } catch { }
-        }
-        if (-not $PbixPath) {
-            # Repli : raccourci .pbix portant le nom du rapport, dans les fichiers
-            # recents. Le nom est exige : le raccourci le plus recent peut tres
-            # bien designer un tout autre rapport.
-            $rec = Join-Path $env:APPDATA "Microsoft\Windows\Recent"
-            $lnk = Get-ChildItem $rec -Filter "*.pbix.lnk" -ErrorAction SilentlyContinue |
-                   Where-Object { [System.IO.Path]::GetFileNameWithoutExtension($_.BaseName) -eq $ReportName } |
-                   Sort-Object LastWriteTime -Descending | Select-Object -First 1
-            if ($lnk) {
+        # 1. Cache local TempSaves de Power BI Desktop (evite les verrous
+        #    OneDrive/SharePoint sur le .pbix ouvert). Seulement quand le modele
+        #    vient de l'instance ouverte (jamais en mode -BimPath, ou le cache
+        #    n'a aucun lien avec le .bim fourni) et seulement si toutes les
+        #    tables qu'il reference existent dans le modele : le dossier le plus
+        #    recent peut appartenir a un autre rapport (plusieurs fenetres, cache
+        #    d'une session precedente). Meme principe que la decision 004 : une
+        #    couche rapport devinee fausserait 24_Champs_NonUtilises.csv.
+        if (-not $PbixPath -and -not $PSBoundParameters.ContainsKey('BimPath')) {
+            $tempDirs = @()
+            foreach ($racineTs in @('Microsoft\Power BI Desktop\TempSaves', 'Microsoft\Power BI Desktop SSRS\TempSaves')) {
+                $ts = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) $racineTs
+                if (Test-Path $ts) { $tempDirs += @(Get-ChildItem -Path $ts -Directory -ErrorAction SilentlyContinue) }
+            }
+            $LatestTempDir = $tempDirs | Where-Object { Test-Path (Join-Path $_.FullName "Report\Layout") } |
+                             Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if ($LatestTempDir) {
+                $LayoutFilePath = Join-Path $LatestTempDir.FullName "Report\Layout"
                 try {
-                    $t = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk.FullName).TargetPath
-                    if ($t -and (Test-Path $t)) { $PbixPath = $t }
+                    $sr = New-Object System.IO.StreamReader($LayoutFilePath, [System.Text.Encoding]::Unicode, $true)
+                    $texteCache = $sr.ReadToEnd()
+                    $sr.Close()
+                    $nomsModele = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
+                    foreach ($t in $tables) { [void]$nomsModele.Add([string]$t.name) }
+                    # "Entity":"Table" (ou \"Entity\":\"Table\" dans les config imbriquees).
+                    $entites = @([regex]::Matches($texteCache, '\\?"Entity\\?"\s*:\s*\\?"((?:[^"\\]|\\.)+?)\\?"') |
+                                 ForEach-Object { $v = $_.Groups[1].Value; try { [regex]::Unescape($v) } catch { $v } } |
+                                 Sort-Object -Unique)
+                    $inconnues = @($entites | Where-Object { -not $nomsModele.Contains($_) })
+                    # "queryRef":"Table.Champ" (ou "Sum(Table.Champ)") : la table doit
+                    # etre un prefixe connu (un nom de table peut contenir un point).
+                    $refs = @([regex]::Matches($texteCache, '\\?"queryRef\\?"\s*:\s*\\?"((?:[^"\\]|\\.)+?)\\?"') |
+                              ForEach-Object { $v = $_.Groups[1].Value; try { Normalize-QueryRef ([regex]::Unescape($v)) } catch { $v } } |
+                              Sort-Object -Unique)
+                    foreach ($r in $refs) {
+                        $connu = $false
+                        foreach ($n in $nomsModele) { if ($r.StartsWith("$n.", [System.StringComparison]::OrdinalIgnoreCase)) { $connu = $true; break } }
+                        if (-not $connu) { $inconnues += $r }
+                    }
+                    if (($entites.Count + $refs.Count) -gt 0 -and $inconnues.Count -eq 0) {
+                        $layout = Read-JsonSafe $texteCache
+                        if ($layout) {
+                            $srcRapport = "Cache_Local_PowerBI"
+                            Write-Host "-> Lecture de la couche rapport depuis le cache local de Power BI Desktop" -ForegroundColor Cyan
+                        }
+                    } else {
+                        Write-Host "-> Cache local ignore : il ne correspond pas au modele exporte (repli sur le .pbix)." -ForegroundColor DarkYellow
+                    }
+                } catch {
+                    Write-Host "   Lecture cache impossible : $($_.Exception.Message)" -ForegroundColor DarkYellow
+                }
+            }
+        }
+
+        # 2. Repli classique : si le cache a echoue ou si on a fourni un -PbixPath hors-ligne
+        if (-not $layout) {
+            if (-not $PbixPath) {
+                try {
+                    $cl = (Get-CimInstance Win32_Process -Filter "Name='PBIDesktop.exe'" -ErrorAction SilentlyContinue |
+                           Where-Object { $_.CommandLine -match '\.pbix' } | Select-Object -First 1).CommandLine
+                    if ($cl -match '"(?<p>[^"]+\.pbix)"') { $PbixPath = $Matches['p'] }
+                    elseif ($cl -match '(?<p>[A-Za-z]:\\[^"]+\.pbix)') { $PbixPath = $Matches['p'] }
                 } catch { }
             }
-        }
-
-        if (-not $PbixPath) {
-            # Dernier recours : rapport ouvert depuis l'application, donc ni ligne
-            # de commande ni fichier recent. Recherche par nom exact.
-            $PbixPath = Find-PbixParNom $ReportName
-            if ($PbixPath) { Write-Host "-> .pbix trouve par nom : $PbixPath" -ForegroundColor DarkGray }
-        }
-
-        # Garde-fou : un .pbix devine dont le nom ne correspond pas au modele
-        # charge produirait une couche rapport sans rapport avec le modele.
-        if ($PbixPath -and -not $PSBoundParameters.ContainsKey('PbixPath')) {
-            $nomPbix = [System.IO.Path]::GetFileNameWithoutExtension($PbixPath)
-            if ((Get-SafeName $nomPbix) -ne $ReportName) {
-                Write-Host "-> Couche rapport ignoree : le .pbix detecte ne correspond pas au modele." -ForegroundColor DarkYellow
-                Write-Host "   Modele : $ReportName" -ForegroundColor DarkYellow
-                Write-Host "   Fichier detecte : $nomPbix" -ForegroundColor DarkYellow
-                Write-Host "   Relance avec -PbixPath pour designer le bon fichier." -ForegroundColor DarkYellow
-                $PbixPath = ""
-            }
-        }
-
-        if ($PbixPath -and (Test-Path $PbixPath)) {
-            Write-Host "-> Lecture de la couche rapport : $(Split-Path $PbixPath -Leaf)" -ForegroundColor Cyan
-            try {
-                # Les deux assemblies sont necessaires : FileSystem pour ZipFile,
-                # Compression pour ZipArchive et ZipArchiveMode.
-                Add-Type -AssemblyName System.IO.Compression -ErrorAction SilentlyContinue
-                Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
-                # FileShare ReadWrite : le .pbix est verrouille par Power BI Desktop.
-                $fs  = [System.IO.File]::Open($PbixPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
-                # 'Read' en chaine : evite d'avoir a resoudre le type enum.
-                $zip = New-Object System.IO.Compression.ZipArchive($fs, 'Read')
-                $entry = $zip.Entries | Where-Object { $_.FullName -eq 'Report/Layout' } | Select-Object -First 1
-                if ($entry) {
-                    $sr = New-Object System.IO.StreamReader($entry.Open(), [System.Text.Encoding]::Unicode, $true)
-                    $layout = Read-JsonSafe $sr.ReadToEnd()
-                    $sr.Close()
-                    $srcRapport = $PbixPath
-                } else {
-                    Write-Host "   Entree Report/Layout absente du .pbix." -ForegroundColor DarkYellow
+            if (-not $PbixPath) {
+                $rec = Join-Path $env:APPDATA "Microsoft\Windows\Recent"
+                $lnk = Get-ChildItem $rec -Filter "*.pbix.lnk" -ErrorAction SilentlyContinue |
+                       Where-Object { [System.IO.Path]::GetFileNameWithoutExtension($_.BaseName) -eq $ReportName } |
+                       Sort-Object LastWriteTime -Descending | Select-Object -First 1
+                if ($lnk) {
+                    try {
+                        $t = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk.FullName).TargetPath
+                        if ($t -and (Test-Path $t)) { $PbixPath = $t }
+                    } catch { }
                 }
-                $zip.Dispose(); $fs.Close()
-            } catch {
-                Write-Host "   Lecture impossible : $($_.Exception.Message)" -ForegroundColor DarkYellow
             }
-        } else {
-            Write-Host "-> Couche rapport ignoree : .pbix introuvable (utilise -PbixPath ou -PbipFolder)." -ForegroundColor DarkYellow
-            Write-Host "   Cherche (Documents, Bureau, Telechargements, OneDrive) : $ReportName.pbix" -ForegroundColor DarkYellow
-            Write-Host "   Les CSV 20 a 24 ne seront pas produits (prompts 2, 6, 12 incomplets)." -ForegroundColor DarkYellow
-            Write-Host "   Relance avec : -PbixPath `"C:\chemin\$ReportName.pbix`"" -ForegroundColor DarkYellow
+            if (-not $PbixPath) {
+                $PbixPath = Find-PbixParNom $ReportName
+                if ($PbixPath) { Write-Host "-> .pbix trouve par nom : $PbixPath" -ForegroundColor DarkGray }
+            }
+
+            if ($PbixPath -and -not $PSBoundParameters.ContainsKey('PbixPath')) {
+                $nomPbix = [System.IO.Path]::GetFileNameWithoutExtension($PbixPath)
+                if ((Get-SafeName $nomPbix) -ne $ReportName) {
+                    Write-Host "-> Couche rapport ignoree : le .pbix detecte ne correspond pas au modele." -ForegroundColor DarkYellow
+                    $PbixPath = ""
+                }
+            }
+
+            if ($PbixPath -and (Test-Path $PbixPath)) {
+                Write-Host "-> Lecture de la couche rapport : $(Split-Path $PbixPath -Leaf)" -ForegroundColor Cyan
+                try {
+                    Add-Type -AssemblyName System.IO.Compression -ErrorAction SilentlyContinue
+                    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+                    $fs  = [System.IO.File]::Open($PbixPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+                    $zip = New-Object System.IO.Compression.ZipArchive($fs, 'Read')
+                    $entry = $zip.Entries | Where-Object { $_.FullName -eq 'Report/Layout' } | Select-Object -First 1
+                    if ($entry) {
+                        $sr = New-Object System.IO.StreamReader($entry.Open(), [System.Text.Encoding]::Unicode, $true)
+                        $layout = Read-JsonSafe $sr.ReadToEnd()
+                        $sr.Close()
+                        $srcRapport = $PbixPath
+                    } else {
+                        Write-Host "   Entree Report/Layout absente du .pbix." -ForegroundColor DarkYellow
+                    }
+                    $zip.Dispose(); $fs.Close()
+                } catch {
+                    Write-Host "   Lecture impossible : $($_.Exception.Message)" -ForegroundColor DarkYellow
+                }
+            } else {
+                Write-Host "-> Couche rapport ignoree : .pbix introuvable ou illisible via OneDrive." -ForegroundColor DarkYellow
+            }
         }
     }
 
@@ -1951,12 +2011,352 @@ if (-not $SkipReport) {
             })
         }
         $repOut = Join-Path $OutputFolder "$ReportName.report.json"
-        $txtRep = $docRep | ConvertTo-Json -Depth 12
+        $txtRep = $docRep | ConvertTo-Json -Depth 12 -Compress
         $txtRep = [regex]::Replace($txtRep, '(?<!\\)\\u(?<c>[0-9a-fA-F]{4})', { param($m) [char][int]::Parse($m.Groups['c'].Value, 'HexNumber') })
+        $txtRep = Format-JsonLeger $txtRep
         [System.IO.File]::WriteAllText($repOut, $txtRep, (New-Object System.Text.UTF8Encoding($false)))
         Write-Host ("   OK  {0,-36} {1,5:N0} Ko" -f "$ReportName.report.json", ((Get-Item $repOut).Length / 1KB)) -ForegroundColor DarkGray
     }
 }
+
+# ==================================================================
+# ETAPE 5 : fichiers prepares pour l'IA (le script calcule, l'IA redige)
+# ==================================================================
+# Meme principe que les decisions 017 et 019 : tout ce qui est calcul
+# (sommes de tailles, comptages, jointures entre fichiers) est fait ici, de
+# facon deterministe. Les prompts n'ont plus qu'a lire et prioriser.
+# Chaque fichier est non bloquant : un echec n'interrompt pas l'export.
+
+function Get-NomStockage { param([string]$n) return ($n -replace '\s\(\d+\)$', '') }
+
+# Poids memoire (octets) par colonne, cle "table|colonne" en minuscules :
+# segments de donnees + dictionnaire + hierarchie d'attribut.
+# A VALIDER sur poste reel : noms de colonnes DMV (DIMENSION_NAME, COLUMN_ID,
+# USED_SIZE, ATTRIBUTE_NAME, DICTIONARY_SIZE) non verifies sur ce depot.
+function Get-MemoireParColonne { param($Segments, $ColonnesStockage)
+    $res = @{}
+    $ajout = { param([string]$t, [string]$c, [string]$champ, [double]$v)
+        if (-not $t -or -not $c -or $c -like 'RowNumber-*') { return }
+        $k = ("$t|$c").ToLowerInvariant()
+        if (-not $res.ContainsKey($k)) { $res[$k] = @{ Donnees = 0.0; Dictionnaire = 0.0; Hierarchie = 0.0 } }
+        $res[$k][$champ] = $res[$k][$champ] + $v
+    }
+    foreach ($s in @($Segments)) {
+        if ($null -eq $s) { continue }
+        $tid    = [string](P $s 'TABLE_ID' '')
+        $taille = [double](P $s 'USED_SIZE' 0)
+        if ($tid -match '^H\$(?<t>.+?)\s\(\d+\)\$(?<c>.+?)\s\(\d+\)$') { & $ajout $Matches['t'] $Matches['c'] 'Hierarchie' $taille; continue }
+        if ($tid -match '^[HRU]\$') { continue }
+        $t = [string](P $s 'DIMENSION_NAME' ''); if (-not $t) { $t = Get-NomStockage $tid }
+        & $ajout $t (Get-NomStockage ([string](P $s 'COLUMN_ID' ''))) 'Donnees' $taille
+    }
+    foreach ($c in @($ColonnesStockage)) {
+        if ($null -eq $c) { continue }
+        if ([string](P $c 'TABLE_ID' '') -match '^[HRU]\$') { continue }
+        if ([string](P $c 'COLUMN_TYPE' 'BASIC_DATA') -ne 'BASIC_DATA') { continue }
+        $n = [string](P $c 'ATTRIBUTE_NAME' ''); if (-not $n) { $n = Get-NomStockage ([string](P $c 'COLUMN_ID' '')) }
+        & $ajout ([string](P $c 'DIMENSION_NAME' '')) $n 'Dictionnaire' ([double](P $c 'DICTIONARY_SIZE' 0))
+    }
+    return $res
+}
+
+# Une ligne par colonne et par mesure du modele : verdict d'usage, poids,
+# cardinalite. Remplace, pour l'IA, le croisement de 24_Champs_NonUtilises,
+# DMV_Colonnes_Memoire, DMV_Colonnes_Cardinalite et 02_Colonnes.
+function Get-NettoyageObjets { param($Tables, $Unused, [bool]$AvecRapport, $Memoire, $Card, [string]$Source)
+    $verd = @{}
+    foreach ($u in @($Unused)) { if ($u) { $verd[("$($u.Table)|$($u.Objet)").ToLowerInvariant()] = $u } }
+    $cardIdx = @{}
+    foreach ($c in @($Card)) { if ($c) { $cardIdx[("$($c.Table)|$($c.Colonne)").ToLowerInvariant()] = $c } }
+    $ordre = @('Supprimable', 'Chaine morte - a verifier', 'Non calcule (couche rapport absente)', 'Intermediaire - conserver', 'Utilise dans un visuel')
+    $rows = foreach ($t in $Tables) {
+        $objs = @()
+        foreach ($c in @(P $t 'columns' @())) {
+            if ((P $c 'type' 'data') -eq 'rowNumber') { continue }
+            $objs += ,@('Colonne', [string]$c.name, (P $c 'isHidden' $false), (P $c 'dataType'), ((P $c 'type' 'data') -eq 'calculated'))
+        }
+        foreach ($m in @(P $t 'measures' @())) { $objs += ,@('Mesure', [string]$m.name, (P $m 'isHidden' $false), '', $false) }
+        foreach ($o in $objs) {
+            $k = ("$($t.name)|$($o[1])").ToLowerInvariant()
+            if ($verd.ContainsKey($k)) { $v = $verd[$k].Verdict; $motif = $verd[$k].Motif }
+            elseif ($AvecRapport)      { $v = 'Utilise dans un visuel'; $motif = 'visuel' }
+            else                       { $v = 'Non calcule (couche rapport absente)'; $motif = '' }
+            $taille = ''
+            if ($o[0] -eq 'Colonne' -and $Memoire -and $Memoire.ContainsKey($k)) {
+                $mm = $Memoire[$k]; $taille = [math]::Round(($mm.Donnees + $mm.Dictionnaire + $mm.Hierarchie) / 1KB, 1)
+            }
+            $cd = $cardIdx[$k]
+            [pscustomobject]@{
+                Type          = $o[0]
+                Table         = $t.name
+                Objet         = $o[1]
+                Verdict       = $v
+                Motif         = $motif
+                Masque        = [bool]$o[2]
+                TailleKo      = $taille
+                Cardinalite   = if ($cd) { $cd.Cardinalite } else { '' }
+                NbLignes      = if ($cd) { $cd.NombreLignes } else { '' }
+                DataType      = $o[3]
+                Calculee      = [bool]$o[4]
+                SourceAnalyse = $Source
+            }
+        }
+    }
+    return @($rows | Sort-Object @{ Expression = { $ordre.IndexOf($_.Verdict) } },
+                                 @{ Expression = { if ($_.TailleKo -eq '') { -1 } else { [double]$_.TailleKo } }; Descending = $true },
+                                 Table, Objet)
+}
+
+# Une ligne par colonne et par mesure : nombre d'objets qui l'utilisent et
+# leur liste. $Aretes : objets { Appelant = libelle ; Cle = "table|objet" }.
+function Get-DependancesObjets { param($Tables, $Aretes, [string]$Source)
+    $app = @{}
+    foreach ($a in @($Aretes)) {
+        if ($null -eq $a) { continue }
+        if (-not $app.ContainsKey($a.Cle)) { $app[$a.Cle] = New-Object System.Collections.Generic.HashSet[string] }
+        [void]$app[$a.Cle].Add($a.Appelant)
+    }
+    $rows = foreach ($t in $Tables) {
+        $objs = @()
+        foreach ($c in @(P $t 'columns' @())) { if ((P $c 'type' 'data') -ne 'rowNumber') { $objs += ,@('Colonne', [string]$c.name) } }
+        foreach ($m in @(P $t 'measures' @())) { $objs += ,@('Mesure', [string]$m.name) }
+        foreach ($o in $objs) {
+            $k = ("$($t.name)|$($o[1])").ToLowerInvariant()
+            $soi = "$($t.name)[$($o[1])]"
+            $liste = @(if ($app.ContainsKey($k)) { $app[$k] | Where-Object { $_ -ne $soi } | Sort-Object })
+            $txt = ($liste | Select-Object -First 15) -join ', '
+            if ($liste.Count -gt 15) { $txt += " + $($liste.Count - 15) autres" }
+            [pscustomobject]@{ Type = $o[0]; Table = $t.name; Objet = $o[1]; NbAppelants = $liste.Count; Appelants = $txt; SourceAnalyse = $Source }
+        }
+    }
+    return @($rows | Sort-Object @{ Expression = 'NbAppelants'; Descending = $true }, Table, Objet)
+}
+
+# Aretes de dependance : DMV si disponible, sinon graphe deduit du texte des
+# expressions (construit a l'etape 4, uniquement avec une couche rapport).
+function Get-AretesDependances { param($CalcDep, $Graph, $Tables)
+    $aretes = New-Object System.Collections.Generic.List[object]
+    if ($CalcDep -and @($CalcDep).Count -gt 0) {
+        foreach ($d in $CalcDep) {
+            $ot = [string](P $d 'OBJECT_TYPE'); $rt = [string](P $d 'REFERENCED_OBJECT_TYPE')
+            if ($ot -in @('ATTRIBUTE_HIERARCHY', 'HIERARCHY', 'PARTITION') -or $rt -match 'TABLE') { continue }
+            $tb = [string](P $d 'TABLE'); $ob = [string](P $d 'OBJECT')
+            $lib = switch -regex ($ot) {
+                'ROWS_ALLOWED' { "RLS sur $tb"; break }
+                'RELATIONSHIP' { "Relation"; break }
+                'CALC_TABLE'   { "Table calculee $tb"; break }
+                default        { "$tb[$ob]" }
+            }
+            $aretes.Add([pscustomobject]@{ Appelant = $lib; Cle = ("$(P $d 'REFERENCED_TABLE')|$(P $d 'REFERENCED_OBJECT')").ToLowerInvariant() })
+        }
+        return [pscustomobject]@{ Source = 'DMV'; Aretes = $aretes.ToArray() }
+    }
+    if ($Graph -and $Graph.Count -gt 0) {
+        $libIdx = @{}
+        foreach ($t in $Tables) {
+            foreach ($c in @(P $t 'columns' @()))  { $libIdx[("$($t.name)|$($c.name)").ToLowerInvariant()] = "$($t.name)[$($c.name)]" }
+            foreach ($m in @(P $t 'measures' @())) { $libIdx[("$($t.name)|$($m.name)").ToLowerInvariant()] = "$($t.name)[$($m.name)]" }
+        }
+        foreach ($de in $Graph.Keys) {
+            $lib = if ($libIdx.ContainsKey($de)) { $libIdx[$de] } elseif ($de -like 'rls|*') { "RLS $($de.Substring(4))" } else { $de }
+            foreach ($vers in $Graph[$de]) { $aretes.Add([pscustomobject]@{ Appelant = $lib; Cle = $vers }) }
+        }
+        return [pscustomobject]@{ Source = 'Analyse textuelle'; Aretes = $aretes.ToArray() }
+    }
+    return $null
+}
+
+# "a, b, c + N autres"
+function Format-Liste { param($Items, [int]$Max = 10)
+    $l = @($Items)
+    if ($l.Count -eq 0) { return 'aucun' }
+    $txt = ($l | Select-Object -First $Max) -join ', '
+    if ($l.Count -gt $Max) { $txt += " + $($l.Count - $Max) autres" }
+    return $txt
+}
+
+# Diagnostic_IA.md : chiffres cles et constats calcules, en un seul fichier
+# court, point d'entree du prompt "Diagnostic express". Aucune chaine de
+# connexion, aucun membre RLS, aucun chemin.
+function New-DiagnosticIA { param($Props, $Tables, $Rels, $Roles, $Pages, $NbVisuels, $Nettoyage, $Vol, [string]$SrcDep, $Vides, [bool]$AvecRapport, [bool]$AvecDmv)
+    $L = New-Object System.Collections.Generic.List[string]
+    $rels = @($Rels)
+    $cols = @(foreach ($t in $Tables) { foreach ($c in @(P $t 'columns' @())) { if ((P $c 'type' 'data') -ne 'rowNumber') { [pscustomobject]@{ T = $t.name; C = $c } } } })
+    $meas = @(foreach ($t in $Tables) { foreach ($m in @(P $t 'measures' @())) { [pscustomobject]@{ T = $t.name; M = $m } } })
+    $tCalc = @($Tables | Where-Object { @(P $_ 'partitions' @()) | Where-Object { (P $_.source 'type') -eq 'calculated' } })
+    $tCg   = @($Tables | Where-Object { $null -ne (P $_ 'calculationGroup' $null) })
+    $mVis  = @($meas | Where-Object { -not (P $_.M 'isHidden' $false) })
+    $pVis  = @($Pages | Where-Object { -not $_.Masquee })
+
+    $L.Add("# Diagnostic IA - $ReportName")
+    $L.Add("")
+    $L.Add("Calcule par l'outil le $(Get-Date -Format 'dd/MM/yyyy HH:mm') a partir des metadonnees (aucune donnee metier). Ces chiffres font foi.")
+    $L.Add("")
+    $L.Add("## Chiffres cles")
+    $L.Add("| Indicateur | Valeur |")
+    $L.Add("|---|---|")
+    $L.Add("| Produit | $($Props['Produit']) |")
+    $L.Add("| Tables | $(@($Tables).Count) (dont $($tCalc.Count) calculees, $($tCg.Count) groupes de calcul) |")
+    $L.Add("| Colonnes | $($cols.Count) (dont $(@($cols | Where-Object { (P $_.C 'type' 'data') -eq 'calculated' }).Count) calculees, $(@($cols | Where-Object { P $_.C 'isHidden' $false }).Count) masquees) |")
+    $L.Add("| Mesures | $($meas.Count) (dont $($mVis.Count) visibles) |")
+    $L.Add("| Relations | $($rels.Count) (dont $(@($rels | Where-Object { -not [bool](P $_ 'isActive' $true) }).Count) inactives) |")
+    $L.Add("| Roles RLS | $(@($Roles).Count) |")
+    if ($AvecRapport) {
+        $L.Add("| Pages | $(@($Pages).Count) (dont $(@($Pages).Count - $pVis.Count) masquees) |")
+        $L.Add("| Visuels | $NbVisuels |")
+    } else {
+        $L.Add("| Pages / visuels | Non disponible (couche rapport non lue) |")
+    }
+    $L.Add("| Mode de stockage | $($Props['DefaultMode']) |")
+    $L.Add("")
+
+    # --- Inventaire : de quoi deduire la finalite du rapport sans le
+    # model.json (trop volumineux pour certains assistants IA). ---
+    $L.Add("## Inventaire des tables")
+    $L.Add("| Table | Lignes | Colonnes | Mesures | Source |")
+    $L.Add("|---|---|---|---|---|")
+    $lignesT = @{}; foreach ($v in @($Vol)) { if ($v) { $lignesT[[string]$v.Table] = $v.NombreLignes } }
+    $natureT = @{}; try { foreach ($s in @(Get-SourcesParTable $Tables)) { $natureT[[string]$s.Table] = $s.Nature } } catch { }
+    foreach ($t in ($Tables | Sort-Object { [string]$_.name })) {
+        $nbC = @(@(P $t 'columns' @()) | Where-Object { (P $_ 'type' 'data') -ne 'rowNumber' }).Count
+        $lg  = if ($lignesT.ContainsKey([string]$t.name)) { '{0:N0}' -f $lignesT[[string]$t.name] } else { '-' }
+        $src = if ($null -ne (P $t 'calculationGroup' $null)) { 'Groupe de calcul' } elseif ($natureT.ContainsKey([string]$t.name)) { $natureT[[string]$t.name] } else { '-' }
+        $L.Add("| $($t.name)$(if (P $t 'isHidden' $false) { ' (masquee)' }) | $lg | $nbC | $(@(P $t 'measures' @()).Count) | $src |")
+    }
+    $L.Add("")
+    if ($AvecRapport) {
+        $L.Add("## Pages")
+        $L.Add("- Visibles : $(Format-Liste @($pVis | ForEach-Object { $_.Page }) 40)")
+        $L.Add("- Masquees : $(Format-Liste @(@($Pages) | Where-Object { $_.Masquee } | ForEach-Object { $_.Page }) 40)")
+        $L.Add("")
+    }
+
+    # --- Modele et relations ---
+    $L.Add("## Modele et relations")
+    $fmtRel = { param($r) "$(P $r 'fromTable')[$(P $r 'fromColumn')] -> $(P $r 'toTable')[$(P $r 'toColumn')]" }
+    $bidir = @($rels | Where-Object { (P $_ 'crossFilteringBehavior' 'oneDirection') -eq 'bothDirections' } | ForEach-Object { & $fmtRel $_ })
+    $inact = @($rels | Where-Object { -not [bool](P $_ 'isActive' $true) } | ForEach-Object { & $fmtRel $_ })
+    $m2m   = @($rels | Where-Object { (P $_ 'fromCardinality' 'many') -eq 'many' -and (P $_ 'toCardinality' 'one') -eq 'many' } | ForEach-Object { & $fmtRel $_ })
+    $dansRel = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($r in $rels) { [void]$dansRel.Add([string](P $r 'fromTable')); [void]$dansRel.Add([string](P $r 'toTable')) }
+    $autoDate = @($Tables | Where-Object { $_.name -match '^(LocalDateTable_|DateTableTemplate_)' })
+    $sansRel = @($Tables | Where-Object {
+        $nbCol = @(@(P $_ 'columns' @()) | Where-Object { (P $_ 'type' 'data') -ne 'rowNumber' }).Count
+        -not $dansRel.Contains([string]$_.name) -and
+        $null -eq (P $_ 'calculationGroup' $null) -and
+        $_.name -notmatch '^(LocalDateTable_|DateTableTemplate_)' -and
+        -not (@(P $_ 'measures' @()).Count -gt 0 -and $nbCol -le 1)
+    } | ForEach-Object { $_.name })
+    $L.Add("- Relations bidirectionnelles : $($bidir.Count) ($(Format-Liste $bidir))")
+    $L.Add("- Relations inactives : $($inact.Count) ($(Format-Liste $inact))")
+    $L.Add("- Relations plusieurs-a-plusieurs : $($m2m.Count) ($(Format-Liste $m2m))")
+    $L.Add("- Tables sans aucune relation (hors tables de mesures et groupes de calcul) : $($sansRel.Count) ($(Format-Liste $sansRel))")
+    $L.Add("- Tables de dates automatiques (option Date/heure automatique active) : $($autoDate.Count)")
+    $L.Add("")
+
+    # --- Poids et performance ---
+    $L.Add("## Poids et performance")
+    if ($Vol -and @($Vol).Count -gt 0) {
+        $L.Add("- Tables les plus volumineuses : $(Format-Liste @($Vol | Select-Object -First 5 | ForEach-Object { '{0} ({1:N0} lignes)' -f $_.Table, $_.NombreLignes }) 5)")
+    } else {
+        $L.Add("- Volumetrie : Non disponible (DMV non lues)")
+    }
+    $nt = @($Nettoyage)
+    if ($AvecRapport) {
+        $supC = @($nt | Where-Object { $_.Verdict -eq 'Supprimable' -and $_.Type -eq 'Colonne' })
+        $supM = @($nt | Where-Object { $_.Verdict -eq 'Supprimable' -and $_.Type -eq 'Mesure' })
+        $morte = @($nt | Where-Object { $_.Verdict -eq 'Chaine morte - a verifier' })
+        $koSup = ($supC | Where-Object { $_.TailleKo -ne '' } | Measure-Object TailleKo -Sum).Sum
+        $gain = if ($koSup) { " ; poids connu : {0:N0} Ko" -f $koSup } else { "" }
+        $L.Add("- Objets supprimables (utilises nulle part) : $($supC.Count) colonnes, $($supM.Count) mesures$gain")
+        $L.Add("- Objets a verifier (chaines mortes) : $($morte.Count)")
+        $topSup = @($supC | Select-Object -First 10 | ForEach-Object { if ($_.TailleKo -ne '') { "$($_.Table)[$($_.Objet)] ($($_.TailleKo) Ko)" } else { "$($_.Table)[$($_.Objet)]" } })
+        $L.Add("- Colonnes supprimables les plus lourdes : $(Format-Liste $topSup)")
+    } else {
+        $L.Add("- Objets supprimables : Non calcule (couche rapport non lue)")
+    }
+    $lourdes = @($nt | Where-Object { $_.Type -eq 'Colonne' -and $_.TailleKo -ne '' } | Sort-Object { [double]$_.TailleKo } -Descending | Select-Object -First 10 |
+                 ForEach-Object { "$($_.Table)[$($_.Objet)] ($($_.TailleKo) Ko)" })
+    if ($lourdes.Count -gt 0) { $L.Add("- Colonnes les plus lourdes : $(Format-Liste $lourdes)") }
+    $texteCard = @($nt | Where-Object { $_.Type -eq 'Colonne' -and $_.DataType -eq 'string' -and $_.Cardinalite -ne '' -and [int64]$_.Cardinalite -ge 10000 } |
+                   Sort-Object { [int64]$_.Cardinalite } -Descending | Select-Object -First 5 | ForEach-Object { '{0}[{1}] ({2:N0} valeurs)' -f $_.Table, $_.Objet, [int64]$_.Cardinalite })
+    if ($AvecDmv) { $L.Add("- Colonnes texte a forte cardinalite (>= 10 000 valeurs) : $($texteCard.Count) ($(Format-Liste $texteCard 5))") }
+    $L.Add("- Colonnes calculees : $(@($cols | Where-Object { (P $_.C 'type' 'data') -eq 'calculated' }).Count)")
+    $L.Add("")
+
+    # --- Lisibilite ---
+    $L.Add("## Lisibilite")
+    $mSansDesc = @($mVis | Where-Object { -not (E (P $_.M 'description')) } | ForEach-Object { "$($_.T)[$($_.M.name)]" })
+    $tSansDesc = @($Tables | Where-Object { -not (P $_ 'isHidden' $false) -and -not (E (P $_ 'description')) } | ForEach-Object { $_.name })
+    $mTest = @($mVis | Where-Object { $_.M.name -match '(?i)(^|[^a-z])(debug|test|tmp|temp)([^a-z]|$)' } | ForEach-Object { "$($_.T)[$($_.M.name)]" })
+    $L.Add("- Mesures visibles sans description : $($mSansDesc.Count) sur $($mVis.Count) ($(Format-Liste $mSansDesc))")
+    $L.Add("- Tables visibles sans description : $($tSansDesc.Count) sur $(@($Tables | Where-Object { -not (P $_ 'isHidden' $false) }).Count)")
+    $L.Add("- Mesures visibles de test ou de debug : $($mTest.Count) ($(Format-Liste $mTest))")
+    if (-not [bool]$Props['DiscourageImplicitMeasures']) {
+        $implicites = @($cols | Where-Object { -not (P $_.C 'isHidden' $false) -and (P $_.C 'dataType') -in @('int64', 'double', 'decimal') -and (P $_.C 'summarizeBy' 'default') -ne 'none' })
+        $L.Add("- Colonnes numeriques visibles agregees automatiquement (mesures implicites possibles) : $($implicites.Count)")
+    }
+    $L.Add("")
+
+    # --- Securite ---
+    $L.Add("## Securite (RLS)")
+    $roles = @($Roles)
+    if ($roles.Count -eq 0) {
+        $L.Add("- Aucun role RLS.")
+    } else {
+        $tFiltrees = @($roles | ForEach-Object { @(P $_ 'tablePermissions' @()) | Where-Object { E (P $_ 'filterExpression') } | ForEach-Object { [string](P $_ 'name') } } | Sort-Object -Unique)
+        $rSansFiltre = @($roles | Where-Object { @(@(P $_ 'tablePermissions' @()) | Where-Object { E (P $_ 'filterExpression') }).Count -eq 0 } | ForEach-Object { $_.name })
+        $L.Add("- Roles : $($roles.Count) ($(Format-Liste @($roles | ForEach-Object { $_.name })))")
+        $L.Add("- Tables filtrees par la RLS : $(Format-Liste $tFiltrees)")
+        $L.Add("- Roles sans aucun filtre : $($rSansFiltre.Count) ($(Format-Liste $rSansFiltre))")
+    }
+    $L.Add("")
+
+    # --- Limites ---
+    $L.Add("## Limites de ces chiffres")
+    if ($AvecRapport) {
+        $L.Add("- Usage des champs calcule sur ce rapport uniquement ; source des dependances : $SrcDep$(if ($SrcDep -eq 'Analyse textuelle') { ' (indicatif)' }).")
+        $L.Add("- Non couverts : mise en forme conditionnelle, info-bulles de type page, autres rapports branches sur le meme modele.")
+    }
+    if (-not $AvecDmv) { $L.Add("- DMV non lues : poids memoire, cardinalite et volumetrie non disponibles.") }
+    if (@($Vides).Count -gt 0) { $L.Add("- Sections absentes du modele : $(@($Vides) -join ', ').") }
+    return ($L -join "`r`n")
+}
+
+# PIEGE PS 5.1 (decision 008) : "@($x)" sur une List[object] leve une
+# ArgumentException ("Les types des arguments ne correspondent pas"). Les
+# listes produites plus haut sont donc converties en tableaux par une simple
+# enumeration avant d'etre passees aux fonctions ci-dessus.
+$pagesArr   = @(foreach ($x in $rowPages)         { $x })
+$visArr     = @(foreach ($x in $rowVis)           { $x })
+$unusedArr  = @(foreach ($x in $rowUnused)        { $x })
+$calcDepArr = @(foreach ($x in $calcDep)          { $x })
+$segArr     = @(foreach ($x in $segments)         { $x })
+$colStArr   = @(foreach ($x in $colonnesStockage) { $x })
+
+$memoire = @{}
+try { $memoire = Get-MemoireParColonne $segArr $colStArr }
+catch { Write-Host "   (poids memoire par colonne non calcule : $($_.Exception.Message))" -ForegroundColor DarkYellow }
+
+$avecRapport = ($pagesArr.Count -gt 0 -or $visArr.Count -gt 0)
+$nettoyage = @()
+try {
+    $nettoyage = Get-NettoyageObjets $tables $unusedArr $avecRapport $memoire $card $(if ($srcDep) { $srcDep } else { 'Non calcule' })
+    Save "Nettoyage_Objets.csv" $nettoyage | Out-Null
+} catch { Write-Host "   (Nettoyage_Objets.csv non produit : $($_.Exception.Message))" -ForegroundColor DarkYellow }
+
+try {
+    $ar = Get-AretesDependances $calcDepArr $graph $tables
+    if ($ar) { Save "Dependances_Objets.csv" (Get-DependancesObjets $tables $ar.Aretes $ar.Source) | Out-Null }
+    else { Write-Host "   (Dependances_Objets.csv non produit : ni DMV ni couche rapport)" -ForegroundColor DarkGray }
+} catch { Write-Host "   (Dependances_Objets.csv non produit : $($_.Exception.Message))" -ForegroundColor DarkYellow }
+
+try {
+    $diag = New-DiagnosticIA $props $tables @(P $mdl 'relationships' @()) @(P $mdl 'roles' @()) $pagesArr $visArr.Count `
+                             $nettoyage $cleanVol $srcDep @(foreach ($x in $vides) { $x }) $avecRapport ([bool]($segArr.Count -gt 0 -or ($card -and @($card).Count -gt 0)))
+    [System.IO.File]::WriteAllText((Join-Path $OutputFolder "Diagnostic_IA.md"), $diag, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host ("   OK  {0,-36}" -f "Diagnostic_IA.md") -ForegroundColor DarkGray
+} catch { Write-Host "   (Diagnostic_IA.md non produit : $($_.Exception.Message))" -ForegroundColor DarkYellow }
 
 # ==================================================================
 # Bilan
@@ -2006,6 +2406,11 @@ if ($vides.Count -gt 0) {
     [void]$resume.AppendLine("## Sections absentes du modele")
     [void]$resume.AppendLine("- $($vides -join ', ')")
 }
+if (Test-Path (Join-Path $OutputFolder "Diagnostic_IA.md")) {
+    [void]$resume.AppendLine("")
+    [void]$resume.AppendLine("## Pour commencer")
+    [void]$resume.AppendLine("- Prompt 1 (Diagnostic express) avec le seul fichier Diagnostic_IA.md : etat du rapport et 5 actions prioritaires.")
+}
 [void]$resume.AppendLine("")
 [void]$resume.AppendLine("## Fichiers produits ($($files.Count))")
 foreach ($f in $files) { [void]$resume.AppendLine("- $($f.Name) ($([math]::Round($f.Length / 1KB, 1)) Ko)") }
@@ -2013,6 +2418,11 @@ foreach ($f in $files) { [void]$resume.AppendLine("- $($f.Name) ($([math]::Round
 $resumePath = Join-Path $OutputFolder "Resume.md"
 [System.IO.File]::WriteAllText($resumePath, $resume.ToString(), (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "`nResume : Resume.md" -ForegroundColor Yellow
+
+# --- Signal de succes pour un appelant (interface graphique) -------
+if ($FichierResultat) {
+    [System.IO.File]::WriteAllText($FichierResultat, $OutputFolder, (New-Object System.Text.UTF8Encoding($false)))
+}
 
 # --- Ouverture automatique du dossier ----------------------------
 if (-not $SansOuverture) {
@@ -2026,3 +2436,5 @@ if (-not $SansMenu) {
     $promptsDisponibles = Get-PromptsDisponibles $repoRootPrompts
     Show-MenuPrompts $promptsDisponibles $OutputFolder $repoRootPrompts
 }
+
+exit 0

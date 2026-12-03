@@ -6,3 +6,16 @@
 
 # Fixtures lourdes ou sensibles : decommenter si necessaire
 # /tests/fixtures/**/Model.bim
+
+# Fichiers de travail internes, non diffuses
+CLAUDE.md
+.claude/
+VALIDATION_AGENT_PBI_MASTER.md
+
+# Environnement virtuel Python
+venv/
+# Caches Python et raccourcis Windows
+__pycache__/
+*.pyc
+*.lnk
+.venv/

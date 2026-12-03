@@ -260,7 +260,7 @@ en conditions réelles.
 
 ## 012 — Colonnes de relation classées à tort « Supprimable » : nouvelles racines structurelles + colonne Motif
 
-**Bug signalé (poste d'entreprise verrouillé).** 25 colonnes portant une relation (ex.
+**Bug signalé (poste Enedis).** 25 colonnes portant une relation (ex.
 `Absenteisme[NNI]`, `ICOL[NniCA]`, `Plan_de_Prevention[nni_cp]`) ressortaient
 `Supprimable` dans `24_Champs_NonUtilises.csv`. Les supprimer aurait cassé le
 modèle : ce sont des clés de relation, jamais posées telles quelles dans un
@@ -324,9 +324,9 @@ l'assistant Power BI Desktop — à vérifier sur un poste avec Power BI Desktop
 ouvert et un vrai marquage de table de dates avant de considérer ce point
 acquis.
 
-## 013 — Diagnostic explicite quand ADOMD/MSOLAP échouent (poste d'entreprise verrouillé)
+## 013 — Diagnostic explicite quand ADOMD/MSOLAP échouent (poste Enedis)
 
-**Constat.** Sur le poste d'entreprise verrouillé, aucun `DMV_*.csv` n'est produit — les DMV
+**Constat.** Sur le poste Enedis, aucun `DMV_*.csv` n'est produit — les DMV
 échouent silencieusement — alors que le correctif ADOMD (recherche des deux
 noms de DLL, `Microsoft.AnalysisServices.AdomdClient.dll` et
 `Microsoft.PowerBI.AdomdClient.dll`) fonctionne sur poste Store. `Open-AsContext`
@@ -345,7 +345,7 @@ identifier sur le poste concerné laquelle des causes possibles s'applique
 (dossier d'installation non standard, DLL absente, GPO bloquant
 `WindowsApps`, provider MSOLAP non enregistré, etc.).
 
-**Statut.** VÉRIFIÉ sur un poste d'entreprise verrouillé (rapport de référence de 34 tables, sortie
+**Statut.** VÉRIFIÉ sur le poste Enedis (« Indicateur RI ARMA - V2 », sortie
 collée par l'utilisateur) : le journal s'affiche bien et a immédiatement
 identifié la cause précise — voir #014.
 
@@ -355,9 +355,9 @@ seule la syntaxe avait pu être vérifiée
 et le comportement de repli (aucun DMV disponible → analyse textuelle) via le
 test de la décision #012 (`-SkipDmv`).
 
-## 014 — Cause identifiée sur le poste d'entreprise verrouillé : `Add-Type` échoue sans détailler `LoaderExceptions`
+## 014 — Cause identifiée sur le poste Enedis : `Add-Type` échoue sans détailler `LoaderExceptions`
 
-**Constat (poste d'entreprise verrouillé, run réel).** Le journal de la décision #013 a
+**Constat (poste Enedis, run réel).** Le journal de la décision #013 a
 immédiatement pointé la cause : les deux DLL `Microsoft.PowerBI.AdomdClient.dll`
 trouvées (`...\Microsoft Power BI Desktop\bin`, version 17.0.31.22, et
 `...\Microsoft Power BI Desktop RS\bin`, version 16.0.109.17 — **ce poste a
@@ -386,14 +386,14 @@ ligne) et une `ReflectionTypeLoadException` synthétique portant une
 `LoaderExceptions` peuplée (→ message principal suivi du détail de la
 `LoaderException`, sortie constatée). `.\tests\Invoke-Tests.ps1` repasse
 après ce changement. **Reste à faire** : relancer l'export sur le poste
-d'entreprise verrouillé pour lire le détail réel de la `LoaderExceptions` sous-jacente (la
+Enedis pour lire le détail réel de la `LoaderExceptions` sous-jacente (la
 sortie déjà collée date d'avant ce correctif) et en déduire l'action
 corrective (assembly dépendante manquante, version de .NET Framework,
 conflit entre les deux variantes installées, etc.).
 
-## 015 — Cause confirmée sur le poste d'entreprise verrouillé : MSAL présent mais non résolu par ADOMD
+## 015 — Cause confirmée sur le poste Enedis : MSAL présent mais non résolu par ADOMD
 
-**Constat (poste d'entreprise verrouillé, `LoaderExceptions` lue grâce à #014).** La
+**Constat (poste Enedis, `LoaderExceptions` lue grâce à #014).** La
 dépendance manquante est `Microsoft.Identity.Client` (MSAL) version 4.65.0.0.
 Or `Microsoft.Identity.Client.dll` existe bien dans le même dossier que
 l'ADOMD (`C:\Program Files\Microsoft Power BI Desktop\bin\`) : ce n'est donc
@@ -467,7 +467,7 @@ version 2.0.0.0 de `Dependency.dll` est placée dans un dossier tiers pointé
 par `$script:AsResolveDir`. Constaté dans un processus PowerShell isolé
 (`-NoProfile`, pour exclure toute assembly déjà chargée en mémoire) :
 - sans gestionnaire enregistré : `FileNotFoundException` (comportement
-  actuel sur poste d'entreprise verrouillé) ;
+  actuel sur poste Enedis) ;
 - gestionnaire enregistré, `$script:AsResolveDir` pointé vers le dossier
   tiers : l'appel réussit et renvoie la valeur de la version 2.0.0.0, malgré
   le numéro de version demandé (1.0.0.0) différent de celui trouvé — preuve
@@ -485,8 +485,8 @@ PowerShell, la véracité d'une collection (ici `List[string]`) se juge sur son
 `if ($null -ne $script:AsDiag)`. Sans ce test, ce bug serait passé inaperçu
 jusqu'à sa découverte sur un vrai poste, en silence.
 
-**Confirmation finale — VÉRIFIÉ sur poste d'entreprise verrouillé (run réel, sortie collée par
-l'utilisateur).** L'export complet sur le rapport de référence (34 tables)
+**Confirmation finale — VÉRIFIÉ sur poste Enedis (run réel, sortie collée par
+l'utilisateur).** L'export complet sur le rapport « Indicateur RI ARMA - V2 »
 affiche désormais `-> Acces aux DMV : ADOMD.NET
 (C:\Program Files\Microsoft Power BI Desktop\bin\Microsoft.PowerBI.AdomdClient.dll)`
 dès l'étape 1c (donc le gestionnaire a résolu MSAL au tout premier essai, pas
@@ -848,5 +848,153 @@ et le repli ADODB/MSOLAP.
 - Chemins : `TESTÉ SUR FIXTURE`. Après export de `relations-supprimables`, la
   sortie ne contient aucun chemin utilisateur.
 - `.\tests\Invoke-Tests.ps1` repasse.
-- Cardinalité lue dans `TMSCHEMA_COLUMN_STORAGES` (décision 024) : `VÉRIFIÉ` sur
-  Report Server le 2026-10-04 (run réel, confirmé par l'utilisateur).
+- `NON TESTÉ` sur Report Server : la cardinalité lue dans
+  `TMSCHEMA_COLUMN_STORAGES` (décision 024).
+
+---
+
+## 026 — Un seul chemin de construction des prompts ; l'export signale explicitement son succès
+
+**Constat (audit).**
+1. Le bouton « Copier le Prompt » de l'interface graphique cherchait un bloc
+   ```` ```text ```` qu'aucun prompt ne contient : il copiait le fichier
+   Markdown entier, **sans les règles communes** (dont l'interdiction de
+   recopier chaînes de connexion et identifiants), avec l'en-tête, et sans
+   remplacer `<STANDARD_VERSION>`/`<TEMPLATE_INFO>`.
+2. Le menu console copiait un corps vide pour les prompts 2 (bloc jamais
+   fermé), 3a, 6 et 7 (aucun bloc), et seulement la fin du prompt 10 (bloc
+   ```` ```` ```` contenant des blocs ```` ``` ````).
+3. L'interface cherchait une ligne `Sortie :` que le script n'écrit pas, puis
+   retombait sur le `Resume.md` le plus récent du poste : un export interrompu
+   affichait l'export précédent comme un succès (contraire à la décision 004).
+   Le script sortait d'ailleurs avec le code 0 sur ses arrêts anticipés.
+4. La consigne de ciblage du prompt 6 avait ses mots mélangés.
+
+**Décisions.**
+- `src/Prompts.ps1` est la seule source de construction du texte copié
+  (`Get-BlocsCode`, `Get-PromptsDisponibles`, `New-TextePrompt`). Le menu
+  console le dot-source ; l'interface appelle `src/Get-Prompt.ps1`, qui écrit
+  le texte en UTF-8 dans un fichier (pas sur stdout, dont l'encodage dépend de
+  la page de code). Une clôture de bloc doit avoir la même longueur que son
+  ouverture. `New-TextePrompt` lève une erreur plutôt que de produire un
+  prompt sans règles communes, sans corps ou avec une balise non remplacée :
+  rien n'est alors copié. Conséquence : sans `config/standard-reference.json`,
+  le prompt 3a n'est plus copié du tout (il l'était auparavant avec ses balises).
+- Les 14 prompts suivent un gabarit unique (`# NN. Titre`, ligne
+  `**Fichiers**`, un seul bloc de code), décrit dans `docs/PROMPTS.md`. En-têtes
+  ajoutés à 3a et 7 ; consigne du prompt 6 reconstituée à partir des mots
+  mélangés (« Indiquer ici le nom d'une page visible ou une liste de mesures
+  séparées par des virgules ; si vide, traiter l'ensemble des indicateurs
+  affichés sur les pages visibles ») — reconstitution, à relire.
+- `Export-PowerBIMetadata-Full.ps1` sort avec le code 1 sur chacun de ses sept
+  arrêts anticipés et 0 en fin d'export. Nouveau paramètre `-FichierResultat` :
+  supprimé au démarrage, recréé avec le dossier de sortie uniquement après
+  l'écriture de `Resume.md`. L'interface ne lit que ce fichier, passe
+  `-SansMenu`, tue le processus en cas de délai dépassé (porté de 180 à 600 s)
+  et ne touche plus aux widgets Tk depuis le thread de travail.
+
+**Statut.** `TESTÉ SUR FIXTURE` : `tests/Invoke-Tests.ps1` vérifie maintenant
+chaque prompt (gabarit, un seul bloc, texte commençant par les règles
+communes, aucune balise restante), l'alignement de `src/ui_catalogue.py` sur
+les fichiers, l'identité octet pour octet entre `Get-Prompt.ps1` et le menu,
+le code 1 et l'absence de fichier résultat sur un export interrompu, le code 0
+et le dossier signalé sur les deux fixtures. Une mutation (bloc du prompt 2 de
+nouveau non fermé) fait bien échouer les tests. Backend Python exécuté :
+les 14 prompts sont construits ; sans Power BI ouvert, l'export est signalé en
+échec au lieu de rouvrir l'export précédent. `NON TESTÉ` : l'interface
+graphique elle-même (le `venv` du poste pointe vers un Python désinstallé) et
+un export réussi lancé depuis l'interface avec Power BI ouvert.
+
+## 027 — Fiabilité : fichiers périmés purgés, cache de la couche rapport vérifié, lanceur sans échec silencieux
+
+**Constat (audit du 02/12/2026).**
+1. Le dossier de sortie est réutilisé et un fichier non régénéré (DMV en échec,
+   couche rapport absente, section retirée du modèle) restait en place :
+   `Resume.md` le listait et l'IA analysait des données périmées. De même, un
+   ancien `.bim` restait analysé si Tabular Editor échouait.
+2. Le cache `TempSaves` le plus récent était lu sans vérifier qu'il appartenait
+   au rapport exporté (contraire à la décision 004), y compris en mode `-BimPath`.
+3. `Lancer-Export.bat` : `%ERRORLEVEL%` évalué à la lecture du bloc (repli sur
+   `python` jamais pris) ; un `pip install` en échec ou un `venv` dont le Python
+   a été désinstallé donnaient une interface qui ne s'ouvrait pas, sans message.
+
+**Décisions.**
+- Au début de chaque export, suppression de la liste explicite des fichiers
+  produits par le script (aucun motif générique), `.bim` compris s'il doit être
+  régénéré ; un `-BimPath` fourni n'est jamais touché. Fichier verrouillé (ouvert
+  dans Excel) : arrêt avec le code 1 et la liste des fichiers à fermer.
+- Cache `TempSaves` (Desktop et Report Server) : ignoré en mode `-BimPath`, utilisé
+  seulement si toutes les tables qu'il référence (`Entity`, préfixe des
+  `queryRef`) existent dans le modèle ; sinon repli sur le `.pbix`.
+- Lanceur : détection de Python sans `%ERRORLEVEL%` dans un bloc, `venv`
+  inutilisable recréé, `import customtkinter` vérifié après installation, sinon
+  message clair et mode console. `customtkinter` plafonné à `<7`. L'interface
+  affiche une boîte d'erreur si elle plante au démarrage.
+
+**Statut.** `TESTÉ SUR FIXTURE` : purge, `.bim` fourni conservé, fichier verrouillé
+(tests ajoutés) ; contrôle du cache sur la couche rapport de la fixture (accepté
+pour le bon modèle, rejeté pour un autre). Lanceur simulé sur une copie : `venv`
+cassé recréé puis interface lancée ; installation impossible → message et
+console. `NON TESTÉ` : un vrai cache `TempSaves` (aucun sur ce poste).
+
+## 028 — Bibliothèque de prompts réduite (14 → 10) ; le script prépare les calculs pour l'IA
+
+**Constat.** Réponses de l'IA longues et peu actionnables : prompts de 500 à
+1 500 mots précédés de 9 règles communes (≈ 450 mots), consignes contradictoires
+(code interdit / réécritures DAX exigées ; SharePoint interdit / imposé),
+formats de sortie hétérogènes, et calculs confiés au LLM (sommes de tailles sur
+la DMV brute des segments, lecture de `DMV_Dependances.csv` brute), qu'il fait
+mal. Pour un débutant : 14 prompts présentés à égalité et jusqu'à 9 fichiers à
+joindre.
+
+**Décisions.**
+- Prolongement des décisions 017 et 019 : trois fichiers calculés par le script
+  (étape 5, non bloquante) — `Diagnostic_IA.md` (chiffres clés et constats, sans
+  chaîne de connexion ni membre RLS), `Nettoyage_Objets.csv` (verdict + poids +
+  cardinalité par colonne et mesure), `Dependances_Objets.csv` (appelants par
+  objet, DMV sinon graphe textuel). `Volumetrie_Propre.csv` utilise désormais
+  le nom de table du modèle (`DIMENSION_NAME`) au lieu de `TABLE_ID`.
+- Règles communes : 5 règles courtes. Le chemin local n'apparaît plus dans le
+  texte copié. Seul le prompt 4 consulte le standard.
+- Gabarit unique : Objectif → Fichiers → Ce que tu fais → Format de réponse
+  (« En bref » en 3 lignes, tableau d'actions, « À vérifier » en 3 puces).
+- 7 prompts principaux + 3 avancés : 1 Diagnostic express (nouveau + ancien 11) ;
+  2 Alléger le modèle (1 + 7) ; 3 Relire le DAX (4) ; 4 Contrôler le standard
+  (2 + 5 + 9, un seul fichier `model.json`) ; 5 Documenter le modèle (3a + 3b :
+  synthèse, puis fiches sur la relance « fiches : … », sans phase de questions) ;
+  6 Aide utilisateurs (6, sans année ni exemples métier codés en dur) ;
+  7 Que casse ce changement ? (8) ; avancés 8, 9, 10 = anciens 10, 12, 13 inchangés.
+  Le volet « conformité DAX au standard » de l'ancien 4 passe dans le prompt 4.
+
+**Statut.** `TESTÉ SUR FIXTURE` : les 10 prompts construits, catalogue aligné,
+`Diagnostic_IA.md` et `Nettoyage_Objets.csv` produits sur les deux fixtures,
+poids mémoire et dépendances calculés sur des lignes DMV synthétiques.
+`NON TESTÉ` : noms de colonnes des DMV de stockage (`DIMENSION_NAME`,
+`COLUMN_ID`, `USED_SIZE`, `ATTRIBUTE_NAME`, `DICTIONARY_SIZE`) sur un vrai
+Power BI Desktop / Report Server ; qualité des réponses de l'assistant IA de
+l'entreprise avec les nouveaux prompts.
+
+## 029 — JSON pour l'IA à indentation légère ; prompt 1 réduit à `Diagnostic_IA.md`
+
+**Constat (premier essai réel, « Indicateur RI ARMA - V2 »).** L'assistant IA a
+déclaré le `model.json` « tronqué à partir de la table paco_histo » (tables
+suivantes, relations et rôles absents). Le fichier était complet et valide
+(34 tables, 42 relations, 4 rôles) ; il faisait 500 000 caractères, dont
+253 000 espaces d'alignement produits par `ConvertTo-Json` (PS 5.1), et
+l'assistant a cessé de le lire vers 390 000 caractères.
+
+**Décisions.**
+- `model.json` et `report.json` sont produits en JSON compact puis réindentés à
+  un espace par niveau (`Format-JsonLeger`) : 288 000 caractères pour ARMA,
+  contenu vérifié identique.
+- `Diagnostic_IA.md` contient l'inventaire des tables (lignes, colonnes,
+  mesures, nature de source) et la liste des pages : le prompt 1 se contente de
+  ce seul fichier (environ 4 000 caractères).
+- Faute corrigée dans `Sources_Par_Table.csv` : « Table saisie dans le modèle ».
+
+**Statut.** `TESTÉ` sur le `.bim` réel d'ARMA (régénération en dossier temporaire)
+et sur fixtures (nouveau test : `model.json` relisible, complet, moins de 30 % de
+blancs). Validé au passage sur l'export réel : poids mémoire renseigné pour
+518 colonnes sur 518, noms de tables lisibles dans `Volumetrie_Propre.csv`.
+`À SURVEILLER` : un modèle environ 1,4 fois plus gros qu'ARMA peut encore
+dépasser la limite de lecture de l'assistant ; l'IA doit alors le signaler (règle 3).
