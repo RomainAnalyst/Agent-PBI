@@ -1019,5 +1019,6 @@ total faux, cumul historisé, création d'une table calendrier ou de mesures.
 - Format conversationnel : message d'accueil de 3 lignes, puis « En bref / Détail
   / Code / À vérifier » à chaque question.
 
-**Statut.** `À TESTER` sur un export réel. `À SURVEILLER` : un `model.json` très
+**Statut.** `TESTÉ` sur un export réel : répond sur n'importe quelle métadonnée du
+modèle et génère du DAX simple qui tient compte des relations. `À SURVEILLER` : un `model.json` très
 gros peut dépasser la limite de lecture de l'assistant (voir #029).

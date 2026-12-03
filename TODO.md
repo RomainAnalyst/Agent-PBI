@@ -45,6 +45,10 @@ ASCII uniquement. Chaque correctif est couvert par `tests/Invoke-Tests.ps1`.
       | 9. (avancé) Comparer deux versions | 12 |
       | 10. (avancé) Migration Report Server → service | 13 |
 - [x] B5. Catalogue de l'interface, `PROMPTS.md` et tests alignés ; décision consignée dans `DECISIONS.md`.
+- [x] B6. Prompt 11 « Assistant de création » : questions libres sur le modèle (rôle d'une mesure,
+      doublons, cumul, table calendrier ou de mesures). Joindre `<Rapport>.model.json`
+      (+ `Dependances_Objets.csv`, `22_Champs_Visuels.csv` facultatifs). Catégorie « Assistant »
+      dans l'interface ; `DECISIONS.md` #030.
 
 ## Hors périmètre pour l'instant (à valider plus tard)
 
@@ -69,14 +73,17 @@ ASCII uniquement. Chaque correctif est couvert par `tests/Invoke-Tests.ps1`.
 - [x] V3. Prompt 1 (Diagnostic express) testé sur ARMA : chiffres conformes au diagnostic, aucun objet
       inventé, rôle du rapport compris, risque RLS sur les tables sans relation détecté. Retouches de
       forme appliquées (F4) ; un dernier essai rapide est conseillé avant lundi.
-- [~] V4. Prompt 2 (Alléger le modèle) sur ARMA — en cours.
-      Fichiers à joindre : `Nettoyage_Objets.csv`, `Diagnostic_IA.md`.
+- [x] V4. Prompt 2 (Alléger le modèle) sur ARMA : réponse jugée de bonne qualité.
 - [ ] V5. Prompt 5 (Documenter le modèle) sur ARMA (vérifie que le `model.json` allégé est lu en entier).
+- [x] V6. Prompt 11 (Assistant de création) testé : répond sur n'importe quelle métadonnée du modèle
+      et génère du DAX simple qui tient compte des relations.
 
 ## Points à présenter au comité (issus de l'essai ARMA)
 
 - Gain chiffré : 73 995 Ko supprimables sur 98 535 Ko de colonnes (75 %), 314 colonnes et 32 mesures.
 - Fiabilité : chiffres calculés par l'outil (DMV), repris sans erreur par l'IA.
 - Valeur ajoutée de l'IA : rapprochement de constats (RLS portée par `Annuaire` seule + 10 tables sans relation).
+- Prompt 11 : un assistant développeur qui connaît le modèle (explique une mesure, écrit du DAX
+  adapté aux relations existantes).
 - Précaution à dire à l'oral : contrôle rapide avant suppression (mise en forme conditionnelle,
   info-bulles de type page, autres rapports sur le même modèle ne sont pas couverts).
