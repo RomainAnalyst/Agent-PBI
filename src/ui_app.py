@@ -193,7 +193,7 @@ class AgentPBIApp(ctk.CTk):
         top_bar.pack(fill="x", pady=(0, 10))
 
         ctk.CTkLabel(top_bar, text="Catégorie :", font=ctk.CTkFont(size=13, weight="bold")).pack(side="left", padx=(5, 10))
-        categories = ["Tous", "Optimisation", "Documentation", "Audit & Qualité", "Migration & Suivi"]
+        categories = ["Tous", "Optimisation", "Documentation", "Audit & Qualité", "Migration & Suivi", "Assistant"]
         ctk.CTkSegmentedButton(top_bar, values=categories, variable=self.filtre_categorie, command=self.actualiser_liste_prompts).pack(side="left")
 
         self.lbl_toast = ctk.CTkLabel(top_bar, text="", font=ctk.CTkFont(size=12, weight="bold"), text_color="#2FA572")
@@ -305,4 +305,4 @@ if __name__ == "__main__":
             "L'export reste disponible en mode console :\n"
             "src\\Export-PowerBIMetadata-Full.ps1\n\n" + detail[-1500:]
         )
-        racine.destroy()
+        racine.destroy()

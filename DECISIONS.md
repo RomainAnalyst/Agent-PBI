@@ -998,3 +998,26 @@ blancs). Validé au passage sur l'export réel : poids mémoire renseigné pour
 518 colonnes sur 518, noms de tables lisibles dans `Volumetrie_Propre.csv`.
 `À SURVEILLER` : un modèle environ 1,4 fois plus gros qu'ARMA peut encore
 dépasser la limite de lecture de l'assistant ; l'IA doit alors le signaler (règle 3).
+
+## 030 — Prompt 11 « Assistant de création » : un prompt conversationnel
+
+**Besoin.** Pouvoir poser à l'IA des questions techniques libres sur le modèle,
+comme à un collègue développeur : rôle d'une mesure, cause de doublons ou d'un
+total faux, cumul historisé, création d'une table calendrier ou de mesures.
+
+**Décisions.**
+- Nouveau prompt 11, ajouté après les prompts avancés pour ne pas renuméroter
+  les prompts 1 à 10 déjà connus des utilisateurs ; catégorie « Assistant » dans
+  l'interface.
+- Fichier principal : `<Rapport>.model.json` (seul fichier qui contient à la fois
+  le DAX, le Power Query, les relations et les types). `Dependances_Objets.csv` et
+  `22_Champs_Visuels.csv` sont facultatifs, pour mesurer l'impact d'une modification.
+- Ce prompt assouplit deux règles communes, explicitement : l'IA peut utiliser sa
+  connaissance générale de Power BI pour les questions de méthode (mais jamais
+  pour décrire le modèle), et les explications demandées sont autorisées. Tout
+  objet proposé est marqué « (nouveau) » pour ne pas être pris pour un existant.
+- Format conversationnel : message d'accueil de 3 lignes, puis « En bref / Détail
+  / Code / À vérifier » à chaque question.
+
+**Statut.** `À TESTER` sur un export réel. `À SURVEILLER` : un `model.json` très
+gros peut dépasser la limite de lecture de l'assistant (voir #029).

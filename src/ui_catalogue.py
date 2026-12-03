@@ -1,7 +1,8 @@
 # src/ui_catalogue.py
 """Catalogue des prompts, aligné avec docs/prompts/ (contrôlé par tests/Invoke-Tests.ps1).
 
-7 prompts principaux, du plus utile au plus spécialisé, puis 3 prompts avancés.
+7 prompts principaux, du plus utile au plus spécialisé, puis 3 prompts avancés,
+puis l'assistant de création (questions libres sur le modèle).
 """
 
 CATALOGUE_PROMPTS = [
@@ -60,5 +61,11 @@ CATALOGUE_PROMPTS = [
         "fichiers": ["00_Modele.csv", "<Rapport>.model.json", "04_Partitions_PowerQuery.csv", "08_ExpressionsPartagees.csv", "12_SourcesDonnees.csv"],
         "facultatifs": ["08_ExpressionsPartagees.csv", "12_SourcesDonnees.csv"],
         "fichier_md": "10-avance-migration-service.md"
+    },
+    {
+        "id": "11", "categorie": "Assistant", "titre": "Assistant de création (questions libres)",
+        "fichiers": ["<Rapport>.model.json", "Dependances_Objets.csv", "22_Champs_Visuels.csv"],
+        "facultatifs": ["Dependances_Objets.csv", "22_Champs_Visuels.csv"],
+        "fichier_md": "11-assistant-creation.md"
     }
 ]
