@@ -4,8 +4,11 @@
 import os
 import re
 import glob
+import struct
 import subprocess
 import tempfile
+import time
+from datetime import datetime
 
 DOSSIER_SRC = os.path.dirname(os.path.abspath(__file__))
 DOSSIER_RACINE = os.path.dirname(DOSSIER_SRC)
@@ -49,6 +52,109 @@ def detecter_dernier_export():
         if "PowerBI_Metadata" in base:
             return base
     return DOSSIER_RACINE
+
+
+def dossier_des_exports():
+    """Dossier racine où l'export range un sous-dossier par rapport."""
+    for base in lister_dossiers_metadata_potentiels():
+        if os.path.basename(base) == "PowerBI_Metadata":
+            return base
+    return os.path.join(os.path.expanduser("~"), "Documents", "PowerBI_Metadata")
+
+
+def lister_exports(limite=8):
+    """Exports déjà réalisés, du plus récent au plus ancien.
+
+    Retourne une liste de dict : nom du rapport, dossier, horodatage, date (texte).
+    """
+    resumes = {}  # clé insensible à la casse : un même dossier vu par deux bases
+    for base in lister_dossiers_metadata_potentiels():
+        for r in glob.glob(os.path.join(base, "**", "Resume.md"), recursive=True):
+            r = os.path.abspath(r)
+            resumes.setdefault(os.path.normcase(r), r)
+    exports = []
+    for r in resumes.values():
+        try:
+            date = os.path.getmtime(r)
+        except OSError:
+            continue
+        dossier = os.path.dirname(r)
+        exports.append({"nom": _nom_rapport(r, os.path.basename(dossier)), "dossier": dossier, "horodatage": date,
+                        "date": datetime.fromtimestamp(date).strftime("%d/%m/%Y %H:%M")})
+    exports.sort(key=lambda e: e["horodatage"], reverse=True)
+    return exports[:limite]
+
+
+def _nom_rapport(chemin_resume, defaut):
+    """Nom du rapport lu sur la première ligne de Resume.md."""
+    try:
+        with open(chemin_resume, "r", encoding="utf-8", errors="replace") as f:
+            m = re.match(r"#\s*Resum[eé]\s+de\s+l'export\s*[-–]\s*(.+)", f.readline())
+        return m.group(1).strip() if m else defaut
+    except OSError:
+        return defaut
+
+
+def copier_fichiers_presse_papiers(chemins):
+    """Place des fichiers dans le presse-papiers Windows, comme un Ctrl+C dans
+    l'explorateur : un Ctrl+V les colle ensuite dans une conversation web ou un
+    dossier. Aucune librairie externe (ctypes). Retourne (succes, message)."""
+    if os.name != "nt":
+        return False, "Copie de fichiers disponible sous Windows uniquement."
+    chemins = [os.path.abspath(c) for c in chemins if os.path.isfile(c)]
+    if not chemins:
+        return False, "Aucun fichier à copier."
+
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    u32 = ctypes.WinDLL("user32", use_last_error=True)
+    k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    k32.GlobalAlloc.restype = wintypes.HGLOBAL
+    k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalLock.restype = ctypes.c_void_p
+    k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalFree.restype = wintypes.HGLOBAL
+    u32.OpenClipboard.argtypes = [wintypes.HWND]
+    u32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    u32.SetClipboardData.restype = wintypes.HANDLE
+    u32.RegisterClipboardFormatW.argtypes = [wintypes.LPCWSTR]
+    u32.RegisterClipboardFormatW.restype = wintypes.UINT
+
+    def bloc_global(octets):
+        h = k32.GlobalAlloc(0x0042, len(octets))  # GHND : mobile, mis à zéro
+        if not h:
+            raise OSError("mémoire insuffisante")
+        p = k32.GlobalLock(h)
+        ctypes.memmove(p, octets, len(octets))
+        k32.GlobalUnlock(h)
+        return h
+
+    # DROPFILES (20 octets) : décalage de la liste, point, fNC, fWide=1 (UTF-16)
+    liste = ("\0".join(chemins) + "\0\0").encode("utf-16-le")
+    hdrop = struct.pack("<IiiII", 20, 0, 0, 0, 1) + liste
+    effet_copie = struct.pack("<I", 1)  # DROPEFFECT_COPY : coller = copier, pas déplacer
+
+    for _ in range(10):  # le presse-papiers peut être occupé un instant
+        if u32.OpenClipboard(None):
+            break
+        time.sleep(0.05)
+    else:
+        return False, "Presse-papiers occupé par une autre application, réessayez."
+    try:
+        u32.EmptyClipboard()
+        for fmt, octets in ((15, hdrop),  # CF_HDROP
+                            (u32.RegisterClipboardFormatW("Preferred DropEffect"), effet_copie)):
+            h = bloc_global(octets)
+            if not u32.SetClipboardData(fmt, h):
+                k32.GlobalFree(h)
+                return False, "Le presse-papiers a refusé les fichiers."
+    except OSError as e:
+        return False, f"Copie impossible : {e}"
+    finally:
+        u32.CloseClipboard()
+    return True, f"{len(chemins)} fichier(s) copié(s)."
 
 
 def _commande_powershell(script, *args):
@@ -178,7 +284,7 @@ def lancer_powershell_export(output_dir_custom=None):
     os.remove(fichier_resultat)  # seul le script le recrée, en cas de succès
 
     cmd = _commande_powershell("Export-PowerBIMetadata-Full.ps1",
-                               "-SansMenu", "-FichierResultat", fichier_resultat)
+                               "-SansMenu", "-SansOuverture", "-FichierResultat", fichier_resultat)
     if output_dir_custom:
         cmd.extend(["-OutputFolder", output_dir_custom])
 

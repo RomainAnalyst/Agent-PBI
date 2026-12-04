@@ -8,6 +8,8 @@ couche rapport — vers CSV et JSON.
 - `src/` — le code.
 - `tests/` — jeux de test et lanceur.
 - `outils/Capture-Fixture.ps1` — capture d'un artefact réel comme jeu de test.
+- `wheels/` — librairies de l'interface, installées sans Internet par `Lancer-Export.bat`
+  (à copier avec l'outil).
 
 ## Démarrage
 

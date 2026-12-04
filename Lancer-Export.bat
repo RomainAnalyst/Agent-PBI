@@ -40,12 +40,27 @@ REM 4. Librairies graphiques : installees si absentes, puis verifiees. Un
 REM    echec d'installation (proxy d'entreprise...) ne doit plus aboutir a une
 REM    interface qui ne s'ouvre pas, sans aucun message.
 "%~dp0venv\Scripts\python.exe" -c "import customtkinter" >nul 2>nul && goto LANCER_UI
+REM    Tkinter fait partie de Python mais peut etre absent (case decochee a
+REM    l'installation, distribution d'entreprise) : aucune librairie n'y remedie.
+"%~dp0venv\Scripts\python.exe" -c "import tkinter" >nul 2>nul || goto SANS_TK
 echo [Agent PBI] Installation des librairies graphiques...
+REM    D'abord depuis le dossier wheels\ livre avec l'outil (sans Internet, donc
+REM    sans souci de proxy), puis depuis Internet en dernier recours.
+"%~dp0venv\Scripts\python.exe" -m pip install -r requirements.txt --no-index --find-links "%~dp0wheels" --quiet --disable-pip-version-check >nul 2>nul
+"%~dp0venv\Scripts\python.exe" -c "import customtkinter" >nul 2>nul && goto LANCER_UI
 "%~dp0venv\Scripts\python.exe" -m pip install -r requirements.txt --quiet --disable-pip-version-check
 "%~dp0venv\Scripts\python.exe" -c "import customtkinter" >nul 2>nul && goto LANCER_UI
 echo.
 echo [Agent PBI] Interface graphique indisponible : la librairie customtkinter n'a pas pu etre installee.
-echo             Cause probable : acces a Internet ou proxy bloque. L'export fonctionne en mode console.
+echo             Verifiez que le dossier wheels\ a bien ete copie avec l'outil. L'export fonctionne en mode console.
+echo.
+goto CONSOLE
+
+:SANS_TK
+echo.
+echo [Agent PBI] Interface graphique indisponible : le module tkinter est absent de cette installation Python.
+echo             Reinstallez Python depuis python.org en laissant cochee l'option "tcl/tk and IDLE".
+echo             L'export fonctionne en mode console.
 echo.
 goto CONSOLE
 

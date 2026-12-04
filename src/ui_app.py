@@ -1,5 +1,12 @@
 # src/ui_app.py
-"""Interface graphique CustomTkinter pour Agent PBI."""
+"""Interface graphique (CustomTkinter) d'Agent PBI.
+
+Deux écrans :
+- Accueil : lancer un nouvel export, ou rouvrir un export déjà réalisé ;
+  mode d'emploi toujours visible.
+- Export : chiffres clés, prompts (copie du prompt, puis des fichiers à joindre),
+  fichiers produits, Resume.md.
+"""
 
 import os
 import threading
@@ -9,199 +16,298 @@ from tkinter import filedialog, messagebox
 from ui_catalogue import CATALOGUE_PROMPTS
 import ui_backend as backend
 
-ctk.set_appearance_mode("Dark")
+ctk.set_appearance_mode("System")
 ctk.set_default_color_theme("blue")
+
+# Palette sobre : une seule couleur d'accent, le reste en gris (clair, sombre).
+ACCENT = ("#1F6AA5", "#1F6AA5")
+ACCENT_SURVOL = ("#18537F", "#144870")
+CARTE = ("gray95", "gray17")
+CARTE_ONGLET = ("gray97", "gray22")  # carte posée dans un onglet (fond déjà gris)
+TEXTE_SECONDAIRE = ("gray40", "gray65")
+OK = ("#1E7B4A", "#4CAF7A")
+ALERTE = ("#9A6700", "#E0B050")
+
+CATEGORIES = ["Tous", "Audit & Qualité", "Optimisation", "Documentation", "Migration & Suivi", "Assistant"]
+
+AIDE = [
+    ("1. Ouvrir le rapport",
+     "Ouvrez le rapport dans Power BI Desktop (un seul rapport ouvert à la fois)."),
+    ("2. Lancer l'export",
+     "Cliquez sur « Lancer l'export ». Comptez 1 à 5 minutes selon la taille du modèle. "
+     "Rien n'est modifié dans le rapport."),
+    ("3. Choisir un prompt",
+     "Commencez par le n° 1, « Diagnostic express » : il indique par quoi commencer."),
+    ("4. Coller dans l'assistant",
+     "« Copier le prompt », puis Ctrl+V dans une nouvelle conversation. "
+     "« Copier les fichiers », puis Ctrl+V dans la même conversation, et envoyez."),
+]
+
+BON_A_SAVOIR = (
+    "Un export déjà réalisé se rouvre sans relancer Power BI Desktop.\n"
+    "Les fichiers restent sur votre poste : seuls ceux que vous collez sont envoyés à l'assistant.\n"
+    "Avant de supprimer un objet, vérifiez-le dans Power BI Desktop."
+)
+
+
+def police(taille=13, gras=False):
+    return ctk.CTkFont(family="Segoe UI", size=taille, weight="bold" if gras else "normal")
+
+
+def bouton_secondaire(parent, texte, commande, largeur=0):
+    options = {"width": largeur} if largeur else {}
+    return ctk.CTkButton(parent, text=texte, command=commande, height=32, font=police(13),
+                         fg_color="transparent", border_width=1, border_color=("gray70", "gray40"),
+                         text_color=("gray10", "gray90"), hover_color=("gray85", "gray25"), **options)
+
+
+def bouton_principal(parent, texte, commande, largeur=0, hauteur=32):
+    options = {"width": largeur} if largeur else {}
+    return ctk.CTkButton(parent, text=texte, command=commande, height=hauteur, font=police(13, True),
+                         fg_color=ACCENT, hover_color=ACCENT_SURVOL, **options)
 
 
 class AgentPBIApp(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        self.title("Agent PBI — Diagnostic, Documentation & Assistant IA")
-        self.geometry("1080x760")
-        self.minsize(940, 660)
+        self.title("Agent PBI")
+        hauteur = min(760, self.winfo_screenheight() - 110)  # jamais sous la barre des tâches
+        self.geometry(f"1100x{hauteur}+40+20")
+        self.minsize(960, 600)
 
-        self.dossier_export_actif = ctk.StringVar(value=backend.detecter_dernier_export())
+        self.dossier_export_actif = ""
         self.filtre_categorie = ctk.StringVar(value="Tous")
-
         self.resume_data = {}
         self.fichiers_presents = []
 
         self.main_container = ctk.CTkFrame(self, fg_color="transparent")
-        self.main_container.pack(fill="both", expand=True, padx=20, pady=15)
+        self.main_container.pack(fill="both", expand=True, padx=24, pady=18)
 
         self.construire_ecran_accueil()
+
+    def vider(self):
+        for w in self.main_container.winfo_children():
+            w.destroy()
 
     # =========================================================================
     # ÉCRAN 1 : ACCUEIL
     # =========================================================================
     def construire_ecran_accueil(self):
-        for w in self.main_container.winfo_children():
-            w.destroy()
+        self.vider()
 
-        card = ctk.CTkFrame(self.main_container, corner_radius=12)
-        card.place(relx=0.5, rely=0.5, anchor="center", relwidth=0.80, relheight=0.70)
-
-        ctk.CTkLabel(card, text="⚡ Agent PBI — Extracteur & Assistant IA", font=ctk.CTkFont(size=24, weight="bold")).pack(pady=(35, 5))
+        ctk.CTkLabel(self.main_container, text="Agent PBI", font=police(24, True)).pack(anchor="w")
         ctk.CTkLabel(
-            card,
-            text="Extrayez en un clic les métadonnées de votre rapport Power BI Desktop ouvert\nou explorez un dossier d'export déjà généré.",
-            font=ctk.CTkFont(size=13), text_color="gray70", justify="center"
-        ).pack(pady=(0, 25))
+            self.main_container,
+            text="Exporte la description complète d'un rapport Power BI (tables, mesures, pages, visuels) "
+                 "et prépare des prompts prêts à coller dans votre assistant.",
+            font=police(13), text_color=TEXTE_SECONDAIRE, wraplength=1000, justify="left"
+        ).pack(anchor="w", pady=(2, 16))
 
-        frame_dir = ctk.CTkFrame(card, fg_color="transparent")
-        frame_dir.pack(fill="x", padx=45, pady=5)
+        corps = ctk.CTkFrame(self.main_container, fg_color="transparent")
+        corps.pack(fill="both", expand=True)
+        corps.grid_columnconfigure(0, weight=3, uniform="col")
+        corps.grid_columnconfigure(1, weight=2, uniform="col")
+        corps.grid_rowconfigure(1, weight=1)
 
-        ctk.CTkLabel(frame_dir, text="Dossier d'export détecté (PowerBI_Metadata) :", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(0, 5))
+        # --- Nouvel export ---------------------------------------------------
+        nouvel = ctk.CTkFrame(corps, corner_radius=8, fg_color=CARTE)
+        nouvel.grid(row=0, column=0, sticky="nsew", padx=(0, 12), pady=(0, 12))
 
-        sub_dir = ctk.CTkFrame(frame_dir, fg_color="transparent")
-        sub_dir.pack(fill="x")
+        ctk.CTkLabel(nouvel, text="Nouvel export", font=police(16, True)).pack(anchor="w", padx=18, pady=(14, 2))
+        ctk.CTkLabel(nouvel, text="Le rapport doit être ouvert dans Power BI Desktop.",
+                     font=police(13), text_color=TEXTE_SECONDAIRE).pack(anchor="w", padx=18)
 
-        ctk.CTkEntry(sub_dir, textvariable=self.dossier_export_actif, height=36).pack(side="left", fill="x", expand=True, padx=(0, 10))
-        ctk.CTkButton(sub_dir, text="📁 Parcourir...", width=120, height=36, fg_color="#3B4252", hover_color="#4C566A", command=self.choisir_dossier).pack(side="right")
+        ligne = ctk.CTkFrame(nouvel, fg_color="transparent")
+        ligne.pack(fill="x", padx=18, pady=(12, 4))
+        self.btn_lancer = bouton_principal(ligne, "Lancer l'export", self.demarrer_extraction, largeur=180, hauteur=38)
+        self.btn_lancer.pack(side="left")
+        self.lbl_statut = ctk.CTkLabel(ligne, text="", font=police(12), text_color=TEXTE_SECONDAIRE)
+        self.lbl_statut.pack(side="left", padx=14)
 
-        self.lbl_statut = ctk.CTkLabel(card, text="Prêt.", font=ctk.CTkFont(size=12, slant="italic"), text_color="gray60")
-        self.lbl_statut.pack(pady=(25, 5))
+        # Barre affichée seulement pendant l'export.
+        self.progressbar = ctk.CTkProgressBar(nouvel, height=6, mode="indeterminate", progress_color=ACCENT)
+        ctk.CTkFrame(nouvel, fg_color="transparent", height=10).pack()
 
-        self.progressbar = ctk.CTkProgressBar(card, width=480, height=12, mode="indeterminate")
-        self.progressbar.pack(pady=(0, 25))
+        # --- Exports existants -----------------------------------------------
+        existants = ctk.CTkFrame(corps, corner_radius=8, fg_color=CARTE)
+        existants.grid(row=1, column=0, sticky="nsew", padx=(0, 12))
 
-        btn_row = ctk.CTkFrame(card, fg_color="transparent")
-        btn_row.pack()
+        ctk.CTkLabel(existants, text="Rouvrir un export", font=police(16, True)).pack(anchor="w", padx=18, pady=(14, 2))
+        ctk.CTkLabel(existants, text="Sans relancer Power BI Desktop : les prompts utilisent les fichiers déjà produits.",
+                     font=police(13), text_color=TEXTE_SECONDAIRE).pack(anchor="w", padx=18, pady=(0, 8))
 
-        self.btn_lancer = ctk.CTkButton(
-            btn_row, text="🚀 Lancer l'export Power BI ouvert",
-            font=ctk.CTkFont(size=14, weight="bold"), height=44, width=265,
-            fg_color="#2FA572", hover_color="#248259", command=self.demarrer_extraction
-        )
-        self.btn_lancer.pack(side="left", padx=8)
+        liste = ctk.CTkScrollableFrame(existants, fg_color="transparent", height=180)
+        liste.pack(fill="both", expand=True, padx=10)
 
-        self.btn_ouvrir = ctk.CTkButton(
-            btn_row, text="📂 Ouvrir le dossier sélectionné",
-            font=ctk.CTkFont(size=14, weight="bold"), height=44, width=245,
-            fg_color="#0078D4", hover_color="#106EBE", command=self.charger_dossier_selectionne
-        )
-        self.btn_ouvrir.pack(side="left", padx=8)
+        exports = backend.lister_exports()
+        if not exports:
+            ctk.CTkLabel(liste, text="Aucun export trouvé pour l'instant.", font=police(13),
+                         text_color=TEXTE_SECONDAIRE).pack(anchor="w", padx=8, pady=6)
+        for e in exports:
+            r = ctk.CTkFrame(liste, fg_color="transparent")
+            r.pack(fill="x", pady=2)
+            ctk.CTkLabel(r, text=e["nom"], font=police(13, True), anchor="w").pack(side="left", padx=(8, 10))
+            ctk.CTkLabel(r, text=e["date"], font=police(12), text_color=TEXTE_SECONDAIRE).pack(side="left")
+            bouton_secondaire(r, "Ouvrir", lambda d=e["dossier"]: self.charger_dossier(d), largeur=80).pack(side="right", padx=8)
+
+        bas = ctk.CTkFrame(existants, fg_color="transparent")
+        bas.pack(fill="x", padx=18, pady=(8, 14))
+        bouton_secondaire(bas, "Choisir un autre dossier…", self.choisir_dossier).pack(side="left")
+        bouton_secondaire(bas, "Afficher le dossier des exports", self.ouvrir_dossier_exports).pack(side="left", padx=8)
+
+        # --- Mode d'emploi ---------------------------------------------------
+        aide = ctk.CTkFrame(corps, corner_radius=8, fg_color=CARTE)
+        aide.grid(row=0, column=1, rowspan=2, sticky="nsew")
+
+        ctk.CTkLabel(aide, text="Mode d'emploi", font=police(16, True)).pack(anchor="w", padx=18, pady=(14, 8))
+        for titre, texte in AIDE:
+            ctk.CTkLabel(aide, text=titre, font=police(13, True)).pack(anchor="w", padx=18)
+            ctk.CTkLabel(aide, text=texte, font=police(12), text_color=TEXTE_SECONDAIRE,
+                         wraplength=360, justify="left").pack(anchor="w", padx=18, pady=(0, 10))
+
+        ctk.CTkLabel(aide, text="Bon à savoir", font=police(13, True)).pack(anchor="w", padx=18, pady=(6, 0))
+        ctk.CTkLabel(aide, text=BON_A_SAVOIR, font=police(12), text_color=TEXTE_SECONDAIRE,
+                     wraplength=360, justify="left").pack(anchor="w", padx=18, pady=(0, 14))
 
     def choisir_dossier(self):
-        d = filedialog.askdirectory(initialdir=self.dossier_export_actif.get(), title="Choisir le dossier d'export du rapport")
+        d = filedialog.askdirectory(initialdir=backend.dossier_des_exports(),
+                                    title="Choisir le dossier d'un export (il contient Resume.md)")
         if d:
-            self.dossier_export_actif.set(d)
+            self.charger_dossier(d)
 
-    def charger_dossier_selectionne(self):
-        d = self.dossier_export_actif.get()
-        self.resume_data, self.fichiers_presents = backend.parser_dossier_export(d)
-        if not self.resume_data.get("valide"):
+    def ouvrir_dossier_exports(self):
+        d = backend.dossier_des_exports()
+        if not os.path.isdir(d):
+            messagebox.showinfo("Dossier des exports",
+                                f"Le dossier n'existe pas encore : il sera créé au premier export.\n\n{d}")
+            return
+        os.startfile(d)
+
+    def charger_dossier(self, d):
+        resume_data, fichiers = backend.parser_dossier_export(d)
+        if not resume_data.get("valide"):
             messagebox.showwarning(
-                "Dossier invalide",
-                f"Aucun fichier 'Resume.md' n'a été trouvé dans :\n{d}\n\n"
-                "Cliquez sur 'Parcourir...' et sélectionnez le dossier de votre rapport (ex: PowerBI_Metadata\\Suivi métriques Alertes_V2)."
+                "Export introuvable",
+                f"Ce dossier ne contient pas d'export (fichier Resume.md absent) :\n{d}\n\n"
+                "Choisissez le dossier qui porte le nom du rapport, dans PowerBI_Metadata."
             )
             return
-        self.dossier_export_actif.set(self.resume_data["dossier_reel"])
+        self.dossier_export_actif = resume_data["dossier_reel"]
+        self.resume_data, self.fichiers_presents = resume_data, fichiers
         self.construire_ecran_resultats()
 
     def demarrer_extraction(self):
         self.btn_lancer.configure(state="disabled")
-        self.btn_ouvrir.configure(state="disabled")
+        self.progressbar.pack(fill="x", padx=18, pady=(0, 14))
         self.progressbar.start()
-        self.lbl_statut.configure(text="Extraction Power BI Desktop en cours (TOM + DMV + Visuels)...")
+        self.lbl_statut.configure(text="Export en cours… (1 à 5 minutes)")
         threading.Thread(target=self._thread_export, daemon=True).start()
 
     def _thread_export(self):
         # Thread de travail : aucun appel Tk ici, tout passe par self.after().
         succes, dossier, log = backend.lancer_powershell_export()
         if succes and dossier:
-            resume_data, fichiers = backend.parser_dossier_export(dossier)
-            self.after(0, lambda: self._afficher_export(dossier, resume_data, fichiers))
+            self.after(0, lambda: self.charger_dossier(dossier))
         else:
             self.after(0, lambda: self._afficher_erreur(log))
 
-    def _afficher_export(self, dossier, resume_data, fichiers):
-        self.dossier_export_actif.set(dossier)
-        self.resume_data, self.fichiers_presents = resume_data, fichiers
-        self.construire_ecran_resultats()
-
     def _afficher_erreur(self, log):
         self.progressbar.stop()
+        self.progressbar.pack_forget()
         self.btn_lancer.configure(state="normal")
-        self.btn_ouvrir.configure(state="normal")
-        self.lbl_statut.configure(text="Échec de l'export.")
-        messagebox.showerror("Erreur lors de l'export", f"Vérifiez qu'un rapport Power BI Desktop est bien ouvert.\n\n{log}")
+        self.lbl_statut.configure(text="L'export n'a pas abouti.")
+        messagebox.showerror("Export interrompu",
+                             f"Vérifiez qu'un rapport est ouvert dans Power BI Desktop, puis réessayez.\n\n{log}")
 
     # =========================================================================
-    # ÉCRAN 2 : RÉSULTATS & PROMPTS
+    # ÉCRAN 2 : EXPORT
     # =========================================================================
     def construire_ecran_resultats(self):
-        self.progressbar.stop()
-        for w in self.main_container.winfo_children():
-            w.destroy()
-
+        self.vider()
         d = self.resume_data
 
         # En-tête
         header = ctk.CTkFrame(self.main_container, fg_color="transparent")
-        header.pack(fill="x", pady=(0, 10))
+        header.pack(fill="x", pady=(0, 12))
 
         gauche = ctk.CTkFrame(header, fg_color="transparent")
-        gauche.pack(side="left")
-        ctk.CTkLabel(gauche, text=f"✅ {d['nom_rapport']}", font=ctk.CTkFont(size=22, weight="bold"), text_color="#2FA572").pack(anchor="w")
-        ctk.CTkLabel(gauche, text=f"Généré le {d['gen_info']}  |  📁 {self.dossier_export_actif.get()}", font=ctk.CTkFont(size=12), text_color="gray60").pack(anchor="w")
+        gauche.pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(gauche, text=d["nom_rapport"], font=police(22, True)).pack(anchor="w")
+        ctk.CTkLabel(gauche, text=f"Export du {d['gen_info'].split(' en ')[0]}  ·  {self.dossier_export_actif}",
+                     font=police(12), text_color=TEXTE_SECONDAIRE).pack(anchor="w")
 
         droite = ctk.CTkFrame(header, fg_color="transparent")
         droite.pack(side="right")
-        ctk.CTkButton(droite, text="📂 Ouvrir dans Windows", width=170, fg_color="#3B4252", hover_color="#4C566A", command=lambda: os.startfile(self.dossier_export_actif.get())).pack(side="left", padx=5)
-        ctk.CTkButton(droite, text="🔄 Autre export", width=130, fg_color="transparent", border_width=1, command=self.construire_ecran_accueil).pack(side="left", padx=5)
+        bouton_secondaire(droite, "Ouvrir le dossier", lambda: os.startfile(self.dossier_export_actif)).pack(side="left", padx=4)
+        bouton_secondaire(droite, "Accueil", self.construire_ecran_accueil).pack(side="left", padx=4)
 
-        # Cartes KPI
+        # Chiffres clés
         kpi = ctk.CTkFrame(self.main_container, fg_color="transparent")
-        kpi.pack(fill="x", pady=5)
-        kpi.grid_columnconfigure((0, 1, 2), weight=1)
+        kpi.pack(fill="x")
+        kpi.grid_columnconfigure((0, 1, 2), weight=1, uniform="kpi")
 
-        c1 = ctk.CTkFrame(kpi, corner_radius=8)
-        c1.grid(row=0, column=0, sticky="nsew", padx=(0, 8), ipadx=10, ipady=8)
-        ctk.CTkLabel(c1, text="🧊 Architecture Modèle", font=ctk.CTkFont(size=14, weight="bold")).pack(anchor="w", padx=12, pady=(8, 4))
-        ctk.CTkLabel(c1, text=f"{d['tables']} Tables  •  {d['colonnes']} Colonnes  •  {d['mesures']} Mesures", font=ctk.CTkFont(size=13, weight="bold"), text_color="#61AFEF").pack(anchor="w", padx=12)
-        ctk.CTkLabel(c1, text=f"{d['relations']} Relations  |  {d['rls']} Rôle RLS  |  {d['produit']}", font=ctk.CTkFont(size=11), text_color="gray60").pack(anchor="w", padx=12, pady=(2, 6))
-
-        c2 = ctk.CTkFrame(kpi, corner_radius=8)
-        c2.grid(row=0, column=1, sticky="nsew", padx=4, ipadx=10, ipady=8)
-        ctk.CTkLabel(c2, text="📊 Couche Rapport", font=ctk.CTkFont(size=14, weight="bold")).pack(anchor="w", padx=12, pady=(8, 4))
-        ctk.CTkLabel(c2, text=f"{d['pages']} Pages  •  {d['visuels']} Visuels", font=ctk.CTkFont(size=13, weight="bold"), text_color="#C678DD").pack(anchor="w", padx=12)
-        ctk.CTkLabel(c2, text=f"{d['champs_utilises']} champs utilisés dans les visuels, titres et filtres", font=ctk.CTkFont(size=11), text_color="gray60").pack(anchor="w", padx=12, pady=(2, 6))
-
-        c3 = ctk.CTkFrame(kpi, corner_radius=8, border_width=1, border_color="#E5C07B")
-        c3.grid(row=0, column=2, sticky="nsew", padx=(8, 0), ipadx=10, ipady=8)
-        ctk.CTkLabel(c3, text=f"🧹 Pistes de nettoyage ({d['fiabilite']})", font=ctk.CTkFont(size=14, weight="bold"), text_color="#E5C07B").pack(anchor="w", padx=12, pady=(8, 4))
-        ctk.CTkLabel(c3, text=f"{d['supprimables']} Supprimables  •  {d['chaine_morte']} Chaînes mortes", font=ctk.CTkFont(size=13, weight="bold"), text_color="#E06C75").pack(anchor="w", padx=12)
-        ctk.CTkLabel(c3, text=f"{d['intermediaire']} Intermédiaires à conserver (24_Champs_NonUtilises.csv)", font=ctk.CTkFont(size=11), text_color="gray60").pack(anchor="w", padx=12, pady=(2, 6))
+        cartes = [
+            ("Modèle",
+             f"{d['tables']} tables · {d['colonnes']} colonnes · {d['mesures']} mesures",
+             f"{d['relations']} relations · {d['rls']} rôle(s) RLS · {d['produit']}"),
+            ("Rapport",
+             f"{d['pages']} pages · {d['visuels']} visuels",
+             f"{d['champs_utilises']} champs utilisés dans les visuels, titres et filtres"),
+            ("Pistes de nettoyage",
+             f"{d['supprimables']} supprimables · {d['chaine_morte']} chaînes mortes",
+             f"{d['intermediaire']} intermédiaires à conserver · source : {d['fiabilite']}"),
+        ]
+        for i, (titre, valeur, detail) in enumerate(cartes):
+            c = ctk.CTkFrame(kpi, corner_radius=8, fg_color=CARTE)
+            c.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 6, 0 if i == 2 else 6))
+            ctk.CTkLabel(c, text=titre, font=police(12), text_color=TEXTE_SECONDAIRE).pack(anchor="w", padx=14, pady=(10, 0))
+            ctk.CTkLabel(c, text=valeur, font=police(15, True)).pack(anchor="w", padx=14)
+            ctk.CTkLabel(c, text=detail, font=police(12), text_color=TEXTE_SECONDAIRE,
+                         wraplength=300, justify="left").pack(anchor="w", padx=14, pady=(0, 10))
 
         # Onglets
-        self.tabview = ctk.CTkTabview(self.main_container, height=480)
-        self.tabview.pack(fill="both", expand=True, pady=(10, 0))
+        self.tabview = ctk.CTkTabview(self.main_container, segmented_button_selected_color=ACCENT,
+                                      segmented_button_selected_hover_color=ACCENT_SURVOL)
+        self.tabview.pack(fill="both", expand=True, pady=(12, 0))
 
-        self.tab_prompts = self.tabview.add(f"🤖 1. Prompts IA ({len(CATALOGUE_PROMPTS)})")
-        self.tab_fichiers = self.tabview.add(f"📁 2. Fichiers produits ({len(self.fichiers_presents)})")
-        self.tab_resume = self.tabview.add("📝 3. Resume.md")
+        self.tab_prompts = self.tabview.add(f"Prompts ({len(CATALOGUE_PROMPTS)})")
+        self.tab_fichiers = self.tabview.add(f"Fichiers ({len(self.fichiers_presents)})")
+        self.tab_resume = self.tabview.add("Résumé")
 
         self.remplir_onglet_prompts()
         self.remplir_onglet_fichiers()
         self.remplir_onglet_resume()
 
     def remplir_onglet_prompts(self):
+        ctk.CTkLabel(
+            self.tab_prompts,
+            text="Pour chaque prompt : « Copier le prompt » puis Ctrl+V dans une nouvelle conversation ; "
+                 "« Copier les fichiers » puis Ctrl+V dans la même conversation ; envoyez.",
+            font=police(12), text_color=TEXTE_SECONDAIRE, wraplength=1000, justify="left"
+        ).pack(anchor="w", padx=6, pady=(0, 8))
+
         top_bar = ctk.CTkFrame(self.tab_prompts, fg_color="transparent")
-        top_bar.pack(fill="x", pady=(0, 10))
-
-        ctk.CTkLabel(top_bar, text="Catégorie :", font=ctk.CTkFont(size=13, weight="bold")).pack(side="left", padx=(5, 10))
-        categories = ["Tous", "Optimisation", "Documentation", "Audit & Qualité", "Migration & Suivi", "Assistant"]
-        ctk.CTkSegmentedButton(top_bar, values=categories, variable=self.filtre_categorie, command=self.actualiser_liste_prompts).pack(side="left")
-
-        self.lbl_toast = ctk.CTkLabel(top_bar, text="", font=ctk.CTkFont(size=12, weight="bold"), text_color="#2FA572")
-        self.lbl_toast.pack(side="right", padx=10)
+        top_bar.pack(fill="x", pady=(0, 8))
+        ctk.CTkSegmentedButton(top_bar, values=CATEGORIES, variable=self.filtre_categorie, font=police(12),
+                               selected_color=ACCENT, selected_hover_color=ACCENT_SURVOL,
+                               command=self.actualiser_liste_prompts).pack(side="left", padx=6)
 
         self.scroll_prompts = ctk.CTkScrollableFrame(self.tab_prompts, fg_color="transparent")
         self.scroll_prompts.pack(fill="both", expand=True)
-        self.actualiser_liste_prompts("Tous")
+        self.actualiser_liste_prompts(self.filtre_categorie.get())
+
+    def fichiers_du_prompt(self, p):
+        """(fichiers présents à joindre, fichiers requis absents)."""
+        presents, absents = [], []
+        facultatifs = p.get("facultatifs", [])
+        for f_req in p["fichiers"]:
+            existe, vrai_nom = backend.resoudre_fichier_attendu(f_req, self.fichiers_presents)
+            if existe:
+                presents.append(vrai_nom)
+            elif f_req not in facultatifs:
+                absents.append(f_req)
+        return presents, absents
 
     def actualiser_liste_prompts(self, categorie_choisie):
         for w in self.scroll_prompts.winfo_children():
@@ -210,75 +316,87 @@ class AgentPBIApp(ctk.CTk):
         for p in CATALOGUE_PROMPTS:
             if categorie_choisie != "Tous" and p["categorie"] != categorie_choisie:
                 continue
+            presents, absents = self.fichiers_du_prompt(p)
 
-            presents, absents = [], []
-            facultatifs = p.get("facultatifs", [])
-            for f_req in p["fichiers"]:
-                existe, vrai_nom = backend.resoudre_fichier_attendu(f_req, self.fichiers_presents)
-                if existe:
-                    presents.append(vrai_nom)
-                elif f_req not in facultatifs:
-                    absents.append(f_req)
+            card = ctk.CTkFrame(self.scroll_prompts, corner_radius=8, fg_color=CARTE_ONGLET)
+            card.pack(fill="x", pady=4, padx=4)
+            card.grid_columnconfigure(0, weight=1)
 
-            card = ctk.CTkFrame(self.scroll_prompts, corner_radius=8, fg_color=("gray90", "#21252B"))
-            card.pack(fill="x", pady=6, padx=4)
+            texte = ctk.CTkFrame(card, fg_color="transparent")
+            texte.grid(row=0, column=0, sticky="nsew", padx=14, pady=10)
 
-            row_top = ctk.CTkFrame(card, fg_color="transparent")
-            row_top.pack(fill="x", padx=12, pady=(10, 4))
+            titre = ctk.CTkFrame(texte, fg_color="transparent")
+            titre.pack(anchor="w")
+            ctk.CTkLabel(titre, text=f"{p['id']}.  {p['titre']}", font=police(14, True)).pack(side="left")
+            ctk.CTkLabel(titre, text=f"   {p['categorie']}", font=police(12), text_color=TEXTE_SECONDAIRE).pack(side="left")
 
-            ctk.CTkLabel(row_top, text=f" #{p['id']} • {p['categorie']} ", font=ctk.CTkFont(size=11, weight="bold"), fg_color="#3B4252", corner_radius=4).pack(side="left", padx=(0, 10))
-            ctk.CTkLabel(row_top, text=p["titre"], font=ctk.CTkFont(size=15, weight="bold")).pack(side="left")
-
-            ctk.CTkButton(
-                row_top, text="📋 Copier le Prompt", width=155, height=30,
-                fg_color="#0078D4", hover_color="#106EBE",
-                command=lambda pr=p: self.copier_prompt(pr)
-            ).pack(side="right", padx=(6, 0))
-
-            ctk.CTkLabel(
-                card, text=f"📎 Fichiers à joindre : {', '.join(presents if presents else p['fichiers'])}",
-                font=ctk.CTkFont(size=12), text_color="gray70", wraplength=860, justify="left"
-            ).pack(anchor="w", padx=12, pady=(2, 4))
-
+            ctk.CTkLabel(texte, text=f"À joindre : {', '.join(presents) if presents else 'aucun fichier trouvé'}",
+                         font=police(12), text_color=TEXTE_SECONDAIRE, wraplength=640,
+                         justify="left").pack(anchor="w", pady=(2, 0))
             if absents:
-                ctk.CTkLabel(
-                    card, text=f"⚠️ ATTENTION, absents de cet export : {', '.join(absents)}",
-                    font=ctk.CTkFont(size=11, weight="bold"), text_color="#E5C07B", wraplength=860, justify="left"
-                ).pack(anchor="w", padx=12, pady=(0, 8))
-            else:
-                ctk.CTkLabel(
-                    card, text="✅ Tous les fichiers requis sont présents dans le dossier.",
-                    font=ctk.CTkFont(size=11), text_color="#2FA572"
-                ).pack(anchor="w", padx=12, pady=(0, 8))
+                ctk.CTkLabel(texte, text=f"Absent de cet export : {', '.join(absents)}",
+                             font=police(12), text_color=ALERTE, wraplength=640, justify="left").pack(anchor="w")
 
-    def copier_prompt(self, prompt_data):
-        self.lbl_toast.configure(text=f"Préparation du prompt #{prompt_data['id']}...")
+            retour = ctk.CTkLabel(texte, text="", font=police(12), text_color=OK,
+                                  wraplength=640, justify="left")  # affiché après un clic
+
+            actions = ctk.CTkFrame(card, fg_color="transparent")
+            actions.grid(row=0, column=1, sticky="e", padx=14, pady=10)
+            bouton_principal(actions, "Copier le prompt", lambda pr=p, r=retour: self.copier_prompt(pr, r),
+                             largeur=150).pack(side="left", padx=(0, 6))
+            btn_fichiers = bouton_secondaire(
+                actions, f"Copier les fichiers ({len(presents)})",
+                lambda f=presents, r=retour: self.copier_fichiers(f, r), largeur=170)
+            btn_fichiers.pack(side="left")
+            if not presents:
+                btn_fichiers.configure(state="disabled")
+
+    @staticmethod
+    def signaler(retour, texte, couleur):
+        retour.configure(text=texte, text_color=couleur)
+        if texte and not retour.winfo_ismapped():
+            retour.pack(anchor="w", pady=(2, 0))
+        elif not texte:
+            retour.pack_forget()
+
+    def copier_prompt(self, prompt_data, retour):
+        self.signaler(retour, "Préparation du prompt…", TEXTE_SECONDAIRE)
         self.update_idletasks()
-        ok, texte = backend.construire_prompt(prompt_data["id"], self.dossier_export_actif.get())
+        ok, texte = backend.construire_prompt(prompt_data["id"], self.dossier_export_actif)
         if not ok:
-            self.lbl_toast.configure(text="")
-            messagebox.showerror("Prompt non copié", f"Le prompt #{prompt_data['id']} n'a pas pu être construit :\n\n{texte}")
+            self.signaler(retour, "", OK)
+            messagebox.showerror("Prompt non copié", f"Le prompt {prompt_data['id']} n'a pas pu être construit :\n\n{texte}")
             return
         self.clipboard_clear()
         self.clipboard_append(texte)
         self.update()
-        self.lbl_toast.configure(text=f"✅ Prompt #{prompt_data['id']} copié dans le presse-papiers !")
+        self.signaler(retour, "Prompt copié. Collez-le (Ctrl+V) dans une nouvelle conversation, "
+                              "puis copiez les fichiers.", OK)
+
+    def copier_fichiers(self, noms, retour):
+        chemins = [os.path.join(self.dossier_export_actif, n) for n in noms]
+        ok, message = backend.copier_fichiers_presse_papiers(chemins)
+        if ok:
+            self.signaler(retour, f"{message} Collez-les (Ctrl+V) dans la même conversation. "
+                                  "Si l'assistant refuse le collage, glissez-les depuis le dossier.", OK)
+        else:
+            self.signaler(retour, message, ALERTE)
 
     def remplir_onglet_fichiers(self):
         scroll = ctk.CTkScrollableFrame(self.tab_fichiers, fg_color="transparent")
         scroll.pack(fill="both", expand=True)
-        scroll.grid_columnconfigure((0, 1), weight=1)
+        scroll.grid_columnconfigure((0, 1), weight=1, uniform="f")
 
         for index, (nom_f, taille_f) in enumerate(self.fichiers_presents):
             col, row = index % 2, index // 2
-            f_card = ctk.CTkFrame(scroll, corner_radius=6, fg_color=("gray90", "#21252B"))
-            f_card.grid(row=row, column=col, sticky="ew", padx=6, pady=4)
+            f_card = ctk.CTkFrame(scroll, corner_radius=6, fg_color=CARTE_ONGLET)
+            f_card.grid(row=row, column=col, sticky="ew", padx=4, pady=3)
 
-            icone = "📊" if nom_f.endswith(".csv") else ("🖼️" if nom_f.endswith(".svg") else "📄")
-            ctk.CTkLabel(f_card, text=f"{icone}  {nom_f} ({taille_f})", font=ctk.CTkFont(size=12, weight="bold")).pack(side="left", padx=10, pady=8)
+            ctk.CTkLabel(f_card, text=nom_f, font=police(12, True)).pack(side="left", padx=(12, 6), pady=6)
+            ctk.CTkLabel(f_card, text=taille_f, font=police(12), text_color=TEXTE_SECONDAIRE).pack(side="left")
 
-            chemin = os.path.join(self.dossier_export_actif.get(), nom_f)
-            ctk.CTkButton(f_card, text="Ouvrir", width=65, height=24, fg_color="#3B4252", command=lambda p=chemin: os.startfile(p)).pack(side="right", padx=8)
+            chemin = os.path.join(self.dossier_export_actif, nom_f)
+            bouton_secondaire(f_card, "Ouvrir", lambda p=chemin: os.startfile(p), largeur=70).pack(side="right", padx=8)
 
     def remplir_onglet_resume(self):
         tb = ctk.CTkTextbox(self.tab_resume, font=ctk.CTkFont(family="Consolas", size=13))

@@ -45,12 +45,30 @@ ASCII uniquement. Chaque correctif est couvert par `tests/Invoke-Tests.ps1`.
       | 9. (avancé) Comparer deux versions | 12 |
       | 10. (avancé) Migration Report Server → service | 13 |
 - [x] B5. Catalogue de l'interface, `PROMPTS.md` et tests alignés ; décision consignée dans `DECISIONS.md`.
+- [x] B6. Prompt 11 « Assistant de création » : questions libres sur le modèle (rôle d'une mesure,
+      doublons, cumul, table calendrier ou de mesures). Joindre `<Rapport>.model.json`
+      (+ `Dependances_Objets.csv`, `22_Champs_Visuels.csv` facultatifs). Catégorie « Assistant »
+      dans l'interface ; `DECISIONS.md` #030.
 
 ## Hors périmètre pour l'instant (à valider plus tard)
 
-- C. Parcours utilisateur dans l'interface (4 gros boutons, dossier « à joindre », bandeau en 3 étapes)
 - B7 (plusieurs fenêtres Power BI), B8 (masquage des e-mails RLS et des chaînes de connexion), B9, B10
 - Suppression du dossier `.venv/` en double et abîmé
+
+## D. Interface : parcours utilisateur (04/12)
+
+- [x] D1. Copier le prompt **et** les fichiers : bouton « Copier les fichiers » par prompt
+      (presse-papiers Windows, comme un Ctrl+C dans l'explorateur), à coller par Ctrl+V dans la conversation.
+- [x] D2. L'explorateur ne s'ouvre plus à la fin d'un export lancé depuis l'interface (`-SansOuverture`).
+- [x] D3. Accueil : liste des exports déjà réalisés (rouvrables sans Power BI Desktop),
+      « Choisir un autre dossier… », « Afficher le dossier des exports ».
+- [x] D4. Accueil : mode d'emploi en 4 étapes et « Bon à savoir », toujours visibles.
+- [x] D5. Interface sobre : thème clair/sombre selon Windows, une seule couleur d'accent,
+      plus d'émojis ni de formules « IA », libellés en français courant.
+- [x] D6. Lanceur : librairies livrées dans `wheels/` (installation sans Internet ni proxy),
+      message dédié si tkinter est absent de l'installation Python.
+- [ ] D7. Vérifier sur le poste professionnel que le collage de fichiers (Ctrl+V) est accepté
+      par l'assistant utilisé ; sinon, glisser-déposer depuis le dossier.
 
 ## Correctif suite au premier essai réel (02/12)
 
@@ -69,14 +87,17 @@ ASCII uniquement. Chaque correctif est couvert par `tests/Invoke-Tests.ps1`.
 - [x] V3. Prompt 1 (Diagnostic express) testé sur ARMA : chiffres conformes au diagnostic, aucun objet
       inventé, rôle du rapport compris, risque RLS sur les tables sans relation détecté. Retouches de
       forme appliquées (F4) ; un dernier essai rapide est conseillé avant lundi.
-- [~] V4. Prompt 2 (Alléger le modèle) sur ARMA — en cours.
-      Fichiers à joindre : `Nettoyage_Objets.csv`, `Diagnostic_IA.md`.
+- [x] V4. Prompt 2 (Alléger le modèle) sur ARMA : réponse jugée de bonne qualité.
 - [ ] V5. Prompt 5 (Documenter le modèle) sur ARMA (vérifie que le `model.json` allégé est lu en entier).
+- [x] V6. Prompt 11 (Assistant de création) testé : répond sur n'importe quelle métadonnée du modèle
+      et génère du DAX simple qui tient compte des relations.
 
 ## Points à présenter au comité (issus de l'essai ARMA)
 
 - Gain chiffré : 73 995 Ko supprimables sur 98 535 Ko de colonnes (75 %), 314 colonnes et 32 mesures.
 - Fiabilité : chiffres calculés par l'outil (DMV), repris sans erreur par l'IA.
 - Valeur ajoutée de l'IA : rapprochement de constats (RLS portée par `Annuaire` seule + 10 tables sans relation).
+- Prompt 11 : un assistant développeur qui connaît le modèle (explique une mesure, écrit du DAX
+  adapté aux relations existantes).
 - Précaution à dire à l'oral : contrôle rapide avant suppression (mise en forme conditionnelle,
   info-bulles de type page, autres rapports sur le même modèle ne sont pas couverts).
