@@ -1022,3 +1022,39 @@ total faux, cumul historisé, création d'une table calendrier ou de mesures.
 **Statut.** `TESTÉ` sur un export réel : répond sur n'importe quelle métadonnée du
 modèle et génère du DAX simple qui tient compte des relations. `À SURVEILLER` : un `model.json` très
 gros peut dépasser la limite de lecture de l'assistant (voir #029).
+
+---
+
+## 031 — Interface : rouvrir un export, copier les fichiers, mode d'emploi, style sobre
+
+**Besoin.** Retours sur l'interface : pouvoir copier le prompt et les fichiers,
+ne plus ouvrir l'explorateur, démarrer sans refaire d'export, avoir une aide dès
+l'accueil, un rendu plus simple et moins « IA ».
+
+**Décisions.**
+- Deux boutons par prompt : « Copier le prompt », puis « Copier les fichiers ».
+  Le presse-papiers ne peut pas livrer utilement un texte et des fichiers dans un
+  même collage (l'application cible choisit un seul format) : deux collages
+  successifs dans la même conversation. Les fichiers sont placés au format
+  `CF_HDROP` via `ctypes` (aucune dépendance ajoutée), avec l'effet « copier ».
+- L'interface passe `-SansOuverture` au script ; le bouton « Ouvrir le dossier »
+  reste disponible. Le mode console garde l'ouverture automatique.
+- Accueil en deux colonnes : nouvel export + exports déjà réalisés (lus depuis les
+  `Resume.md`, les 8 plus récents) à gauche, mode d'emploi à droite.
+- Style : thème du système, une couleur d'accent, police Segoe UI, aucun émoji,
+  libellés neutres (« Lancer l'export », « Rouvrir un export »).
+- Lanceur : `customtkinter` et ses dépendances (pur Python, ~450 Ko) livrés dans
+  `wheels/` et installés hors ligne en priorité ; Internet en dernier recours.
+  `tkinter` absent est détecté et expliqué à part.
+
+**Alternatives écartées.**
+- Exécutable PyInstaller : plus besoin de Python, mais un `.exe` non signé est
+  souvent bloqué par l'antivirus ou SmartScreen en entreprise, et chaque
+  correction impose de reconstruire et redistribuer l'exécutable.
+- Dossier « à joindre » contenant les fichiers du prompt : une copie de plus à
+  maintenir, et toujours un glisser-déposer à faire.
+
+**Statut.** Copie de fichiers vérifiée (relue par `Clipboard.GetFileDropList`),
+installation hors ligne vérifiée dans un venv neuf. `À VÉRIFIER` : collage de
+fichiers accepté par l'assistant du poste professionnel (TODO D7).
+

@@ -52,9 +52,23 @@ ASCII uniquement. Chaque correctif est couvert par `tests/Invoke-Tests.ps1`.
 
 ## Hors périmètre pour l'instant (à valider plus tard)
 
-- C. Parcours utilisateur dans l'interface (4 gros boutons, dossier « à joindre », bandeau en 3 étapes)
 - B7 (plusieurs fenêtres Power BI), B8 (masquage des e-mails RLS et des chaînes de connexion), B9, B10
 - Suppression du dossier `.venv/` en double et abîmé
+
+## D. Interface : parcours utilisateur (04/12)
+
+- [x] D1. Copier le prompt **et** les fichiers : bouton « Copier les fichiers » par prompt
+      (presse-papiers Windows, comme un Ctrl+C dans l'explorateur), à coller par Ctrl+V dans la conversation.
+- [x] D2. L'explorateur ne s'ouvre plus à la fin d'un export lancé depuis l'interface (`-SansOuverture`).
+- [x] D3. Accueil : liste des exports déjà réalisés (rouvrables sans Power BI Desktop),
+      « Choisir un autre dossier… », « Afficher le dossier des exports ».
+- [x] D4. Accueil : mode d'emploi en 4 étapes et « Bon à savoir », toujours visibles.
+- [x] D5. Interface sobre : thème clair/sombre selon Windows, une seule couleur d'accent,
+      plus d'émojis ni de formules « IA », libellés en français courant.
+- [x] D6. Lanceur : librairies livrées dans `wheels/` (installation sans Internet ni proxy),
+      message dédié si tkinter est absent de l'installation Python.
+- [ ] D7. Vérifier sur le poste professionnel que le collage de fichiers (Ctrl+V) est accepté
+      par l'assistant utilisé ; sinon, glisser-déposer depuis le dossier.
 
 ## Correctif suite au premier essai réel (02/12)
 
