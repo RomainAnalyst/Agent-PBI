@@ -148,6 +148,50 @@ if (Test-Path (Join-Path $fixRel "Model.bim")) {
 }
 
 # ------------------------------------------------------------------
+# Masquage des donnees personnelles : aucun e-mail, membre RLS ni secret
+# de connexion dans les fichiers produits ; un meme identifiant garde le
+# meme pseudonyme d'un fichier a l'autre ; le .bim fourni n'est pas
+# modifie ; -SansMasquage laisse les valeurs d'origine.
+# ------------------------------------------------------------------
+Write-Host "`n=== masquage des donnees personnelles ===" -ForegroundColor Cyan
+$fixDP = Join-Path $PSScriptRoot "fixtures\donnees-personnelles"
+if (Test-Path (Join-Path $fixDP "Model.bim")) {
+    $errM = @()
+    $bimDP = Join-Path $fixDP "Model.bim"
+    $empreinteAvant = (Get-FileHash $bimDP).Hash
+    $sortieM = Join-Path ([System.IO.Path]::GetTempPath()) "PBI_Test_masque_$([guid]::NewGuid().ToString('N').Substring(0,8))"
+    & $scriptExport -BimPath $bimDP -OutputFolder $sortieM -ReportName "masque" -SkipReport -SkipDmv -SansOuverture -SansMenu *> $null
+    if ($LASTEXITCODE -ne 0) { $errM += "export masque : code $LASTEXITCODE" }
+    $dossierM = Join-Path $sortieM "masque"
+    $interdits = 'jeanne.martin@exemple.com', 'pdurand', 'MotDePasse!123', 'compte_technique', 'Secret456', 'compte_odbc', 'a1b2c3d4-0000'
+    foreach ($fic in Get-ChildItem $dossierM -File) {
+        $txt = [System.IO.File]::ReadAllText($fic.FullName, [System.Text.Encoding]::UTF8)
+        foreach ($i in $interdits) { if ($txt.IndexOf($i, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { $errM += "$($fic.Name) contient encore '$i'" } }
+    }
+    $rls = @(Import-Csv (Join-Path $dossierM "09_Roles_RLS.csv") -Delimiter ';' -Encoding UTF8)
+    if ($rls.Count -ne 1) { $errM += "09_Roles_RLS.csv : $($rls.Count) lignes au lieu de 1" }
+    elseif ($rls[0].Membres -ne 'utilisateur_1@masque.invalid | utilisateur_2@masque.invalid') { $errM += "09_Roles_RLS.csv : membres '$($rls[0].Membres)'" }
+    elseif ($rls[0].FiltreDAX -notmatch 'USERPRINCIPALNAME\(\) = "utilisateur_1@masque\.invalid"') { $errM += "filtre DAX : pseudonyme different de celui du membre ('$($rls[0].FiltreDAX)')" }
+    $src = @(Import-Csv (Join-Path $dossierM "12_SourcesDonnees.csv") -Delimiter ';' -Encoding UTF8)
+    if ($src.Count -ne 1 -or $src[0].ConnectionString -notmatch 'Data Source=srv-test\.exemple\.local;.*User ID=\*\*\*;Password=\*\*\*') { $errM += "12_SourcesDonnees.csv : chaine '$($src[0].ConnectionString)'" }
+    if ((Get-Content (Join-Path $dossierM "Resume.md") -Raw) -notmatch '2 identifiant') { $errM += "Resume.md : nombre d'identifiants masques absent" }
+    if ((Get-FileHash $bimDP).Hash -ne $empreinteAvant) { $errM += ".bim fourni par -BimPath modifie" }
+    Remove-Item $sortieM -Recurse -Force -ErrorAction SilentlyContinue
+
+    & $scriptExport -BimPath $bimDP -OutputFolder $sortieM -ReportName "clair" -SkipReport -SkipDmv -SansOuverture -SansMenu -SansMasquage *> $null
+    $rlsClair = @(Import-Csv (Join-Path $sortieM "clair\09_Roles_RLS.csv") -Delimiter ';' -Encoding UTF8)
+    if ($rlsClair.Count -ne 1 -or $rlsClair[0].Membres -notmatch 'jeanne\.martin@exemple\.com') { $errM += "-SansMasquage : membres d'origine absents" }
+    Remove-Item $sortieM -Recurse -Force -ErrorAction SilentlyContinue
+
+    if ($errM.Count -gt 0) {
+        foreach ($e in $errM) { Write-Host "    ECHEC : $e" -ForegroundColor Red }
+        $echec = $true
+    } else {
+        Write-Host "    OK : e-mails, membres RLS et secrets masques ; pseudonymes coherents ; .bim fourni intact" -ForegroundColor Green
+    }
+}
+
+# ------------------------------------------------------------------
 # Fichiers prepares pour l'IA (etape 5) a partir de lignes DMV
 # synthetiques : aucun Power BI n'est requis. Les fonctions sont extraites
 # du script d'export par son arbre syntaxique, sans l'executer.

@@ -1058,3 +1058,42 @@ l'accueil, un rendu plus simple et moins « IA ».
 installation hors ligne vérifiée dans un venv neuf. `À VÉRIFIER` : collage de
 fichiers accepté par l'assistant du poste professionnel (TODO D7).
 
+## 032 — Diffusion : APEX, masquage par défaut, zip de release
+
+**Besoin.** Diffuser l'outil au plus grand nombre, en un clic, avec un dossier
+acceptable pour une DSI : nom, licence, conditions d'utilisation, et aucune
+donnée personnelle dans les fichiers transmis à l'IA.
+
+**Décisions.**
+- Nom : APEX (Assistant PBI d'Export et d'eXpertise). Lanceur
+  `Lancer-APEX.bat` ; version dans le fichier `VERSION` (source unique pour
+  l'interface et le script de release).
+- Masquage actif par défaut (ancien B8), désactivable par `-SansMasquage`
+  (console uniquement) :
+  - membres RLS (`memberName`, quel que soit le format) et e-mails partout
+    → `utilisateur_N@masque.invalid`, même pseudonyme dans tous les fichiers
+    d'un export (lien membre RLS ↔ filtre DAX conservé) ;
+  - `memberId` → `***` ; `User ID`, `Password`, `uid`, `pwd`, `AccountKey`,
+    `SharedAccessSignature` → `***`.
+  Appliqué au texte du `.bim` avant analyse (tous les CSV/JSON en dérivent),
+  puis à chaque fichier texte produit (couche rapport, DMV). Le `.bim` généré
+  par Tabular Editor est réécrit masqué ; un `-BimPath` fourni n'est jamais
+  modifié. Les noms de serveurs restent visibles (utiles à l'analyse, pas des
+  données personnelles).
+- Zip de diffusion fabriqué par `outils/Construire-Release.ps1` : liste blanche
+  appliquée aux fichiers versionnés, tests lancés avant, `.bat` forcé en CRLF,
+  entrées du zip en `/`, empreinte SHA-256. Rien de `tests/`, `outils/`, `TODO`,
+  `DECISIONS`.
+- Licence MIT ; documents `SECURITE-ET-CONFIDENTIALITE.md`,
+  `CONDITIONS-D-UTILISATION.md`, `COMPOSANTS-TIERS.md`, `CHANGELOG.md`.
+- Prérequis Python relevé à 3.10 : `packaging` 26.4 (livré dans `wheels/`)
+  l'exige pour l'installation hors ligne.
+
+**Alternatives écartées.**
+- Masquage du domaine seul (`***@entreprise.fr`) : garde une information
+  d'organisation sans intérêt pour l'analyse.
+- Archive « Source code (zip) » de GitHub : contient tout le dépôt.
+
+**Statut.** VÉRIFIÉ : test `masquage des donnees personnelles` (fixture
+`donnees-personnelles`), zip décompressé puis export, installation hors ligne
+et ouverture de l'interface dans un venv neuf (Python 3.12).

@@ -14,6 +14,19 @@ DOSSIER_SRC = os.path.dirname(os.path.abspath(__file__))
 DOSSIER_RACINE = os.path.dirname(DOSSIER_SRC)
 
 
+def _lire_version():
+    """Numéro de version d'APEX : fichier VERSION à la racine (source unique,
+    lue aussi par outils/Construire-Release.ps1)."""
+    try:
+        with open(os.path.join(DOSSIER_RACINE, "VERSION"), encoding="utf-8") as f:
+            return f.read().strip() or "dev"
+    except OSError:
+        return "dev"
+
+
+VERSION = _lire_version()
+
+
 def obtenir_powershell_64bit():
     """Force PowerShell 64 bits (requis pour MSOLAP / DMV)."""
     root = os.environ.get("SystemRoot", r"C:\Windows")
@@ -28,7 +41,7 @@ def lister_dossiers_metadata_potentiels():
     user_profile = os.path.expanduser("~")
     dossiers = [os.path.join(user_profile, "Documents", "PowerBI_Metadata")]
 
-    # Ajout automatique des dossiers OneDrive (ex: OneDrive - Enedis\Documents\PowerBI_Metadata)
+    # Ajout automatique des dossiers OneDrive (ex: OneDrive - Entreprise\Documents\PowerBI_Metadata)
     for d in glob.glob(os.path.join(user_profile, "OneDrive*")):
         dossiers.append(os.path.join(d, "Documents", "PowerBI_Metadata"))
         dossiers.append(os.path.join(d, "PowerBI_Metadata"))
@@ -177,7 +190,7 @@ def construire_prompt(numero, dossier_export):
     Aucune logique de construction ici : src/Get-Prompt.ps1 s'appuie sur
     src/Prompts.ps1, comme le menu console. Retourne (succes, texte_ou_erreur).
     """
-    fd, destination = tempfile.mkstemp(prefix="AgentPBI_prompt_", suffix=".txt")
+    fd, destination = tempfile.mkstemp(prefix="APEX_prompt_", suffix=".txt")
     os.close(fd)
     try:
         proc = subprocess.run(
@@ -279,7 +292,7 @@ def lancer_powershell_export(output_dir_custom=None):
     toute fin d'un export réussi (-FichierResultat), jamais deviné : un export
     interrompu ne doit pas afficher le résultat d'un export précédent.
     """
-    fd, fichier_resultat = tempfile.mkstemp(prefix="AgentPBI_export_", suffix=".txt")
+    fd, fichier_resultat = tempfile.mkstemp(prefix="APEX_export_", suffix=".txt")
     os.close(fd)
     os.remove(fichier_resultat)  # seul le script le recrée, en cas de succès
 

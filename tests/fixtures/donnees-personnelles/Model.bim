@@ -1,0 +1,75 @@
+{
+  "name": "FixtureDonneesPersonnelles",
+  "compatibilityLevel": 1567,
+  "model": {
+    "culture": "fr-FR",
+    "defaultMode": "import",
+    "dataSources": [
+      {
+        "name": "EntrepotSql",
+        "type": "structured",
+        "connectionString": "Data Source=srv-test.exemple.local;Initial Catalog=Ventes;User ID=compte_technique;Password=MotDePasse!123"
+      }
+    ],
+    "tables": [
+      {
+        "name": "Ventes",
+        "description": "Table geree par jeanne.martin@exemple.com",
+        "columns": [
+          { "name": "Id", "dataType": "string", "sourceColumn": "Id" },
+          { "name": "Region", "dataType": "string", "sourceColumn": "Region" },
+          { "name": "Montant", "dataType": "decimal", "sourceColumn": "Montant" }
+        ],
+        "measures": [
+          { "name": "Total Ventes", "expression": "SUM ( Ventes[Montant] )" }
+        ],
+        "partitions": [
+          {
+            "name": "Ventes",
+            "mode": "import",
+            "source": {
+              "type": "m",
+              "expression": [
+                "let",
+                "    Source = Odbc.DataSource(\"dsn=Entrepot;uid=compte_odbc;pwd=Secret456\", [HierarchicalNavigation=true]),",
+                "    Ventes = Source{[Name=\"Ventes\"]}[Data]",
+                "in",
+                "    Ventes"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "Regions",
+        "columns": [
+          { "name": "Region", "dataType": "string", "sourceColumn": "Region" },
+          { "name": "Responsable", "dataType": "string", "sourceColumn": "Responsable" }
+        ],
+        "partitions": [
+          {
+            "name": "Regions",
+            "mode": "import",
+            "source": { "type": "m", "expression": "let Source = Sql.Database(\"srv-test.exemple.local\", \"Ventes\"), Regions = Source{[Schema=\"dbo\",Item=\"Regions\"]}[Data] in Regions" }
+          }
+        ]
+      }
+    ],
+    "relationships": [
+      { "name": "rel-ventes-regions", "fromTable": "Ventes", "fromColumn": "Region", "toTable": "Regions", "toColumn": "Region" }
+    ],
+    "roles": [
+      {
+        "name": "Region Nord",
+        "modelPermission": "read",
+        "members": [
+          { "memberName": "jeanne.martin@exemple.com", "memberId": "a1b2c3d4-0000-0000-0000-000000000001", "identityProvider": "AzureAD" },
+          { "memberName": "DOMAINE\\pdurand" }
+        ],
+        "tablePermissions": [
+          { "name": "Ventes", "filterExpression": "Ventes[Region] = \"Nord\" || USERPRINCIPALNAME() = \"Jeanne.Martin@exemple.com\"" }
+        ]
+      }
+    ]
+  }
+}

@@ -52,7 +52,7 @@ ASCII uniquement. Chaque correctif est couvert par `tests/Invoke-Tests.ps1`.
 
 ## Hors périmètre pour l'instant (à valider plus tard)
 
-- B7 (plusieurs fenêtres Power BI), B8 (masquage des e-mails RLS et des chaînes de connexion), B9, B10
+- B7 (plusieurs fenêtres Power BI), B9, B10 (B8, masquage : fait, voir `DECISIONS.md` #032)
 - Suppression du dossier `.venv/` en double et abîmé
 
 ## D. Interface : parcours utilisateur (04/12)

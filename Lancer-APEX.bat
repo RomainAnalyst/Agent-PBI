@@ -24,14 +24,14 @@ REM    Python d'origine a ete desinstalle ou deplace ne demarre plus : il est
 REM    alors recree (dossier genere, jamais versionne).
 if not exist "%~dp0venv\Scripts\python.exe" goto CREER_VENV
 "%~dp0venv\Scripts\python.exe" -c "import sys" >nul 2>nul && goto VERIF_LIBS
-echo [Agent PBI] Environnement virtuel inutilisable (Python deplace ou desinstalle) : recreation...
+echo [APEX] Environnement virtuel inutilisable (Python deplace ou desinstalle) : recreation...
 rmdir /s /q "%~dp0venv"
 
 :CREER_VENV
-echo [Agent PBI] Configuration initiale : creation de l'environnement virtuel...
+echo [APEX] Configuration initiale : creation de l'environnement virtuel...
 "%PY_EXE%" -m venv venv
 if not exist "%~dp0venv\Scripts\python.exe" (
-    echo [Agent PBI] Creation de l'environnement virtuel impossible.
+    echo [APEX] Creation de l'environnement virtuel impossible.
     goto CONSOLE
 )
 
@@ -43,7 +43,7 @@ REM    interface qui ne s'ouvre pas, sans aucun message.
 REM    Tkinter fait partie de Python mais peut etre absent (case decochee a
 REM    l'installation, distribution d'entreprise) : aucune librairie n'y remedie.
 "%~dp0venv\Scripts\python.exe" -c "import tkinter" >nul 2>nul || goto SANS_TK
-echo [Agent PBI] Installation des librairies graphiques...
+echo [APEX] Installation des librairies graphiques...
 REM    D'abord depuis le dossier wheels\ livre avec l'outil (sans Internet, donc
 REM    sans souci de proxy), puis depuis Internet en dernier recours.
 "%~dp0venv\Scripts\python.exe" -m pip install -r requirements.txt --no-index --find-links "%~dp0wheels" --quiet --disable-pip-version-check >nul 2>nul
@@ -51,14 +51,14 @@ REM    sans souci de proxy), puis depuis Internet en dernier recours.
 "%~dp0venv\Scripts\python.exe" -m pip install -r requirements.txt --quiet --disable-pip-version-check
 "%~dp0venv\Scripts\python.exe" -c "import customtkinter" >nul 2>nul && goto LANCER_UI
 echo.
-echo [Agent PBI] Interface graphique indisponible : la librairie customtkinter n'a pas pu etre installee.
+echo [APEX] Interface graphique indisponible : la librairie customtkinter n'a pas pu etre installee.
 echo             Verifiez que le dossier wheels\ a bien ete copie avec l'outil. L'export fonctionne en mode console.
 echo.
 goto CONSOLE
 
 :SANS_TK
 echo.
-echo [Agent PBI] Interface graphique indisponible : le module tkinter est absent de cette installation Python.
+echo [APEX] Interface graphique indisponible : le module tkinter est absent de cette installation Python.
 echo             Reinstallez Python depuis python.org en laissant cochee l'option "tcl/tk and IDLE".
 echo             L'export fonctionne en mode console.
 echo.
@@ -72,7 +72,7 @@ exit /b 0
 
 :CONSOLE
 REM 6. Mode console de secours (Python absent ou interface indisponible)
-echo [Agent PBI] Ouverture en mode console PowerShell...
+echo [APEX] Ouverture en mode console PowerShell...
 "%PS%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0src\Export-PowerBIMetadata-Full.ps1" %*
 echo.
 pause
