@@ -1955,7 +1955,7 @@ if (-not $SkipReport) {
         # Racines structurelles : relations, tri, hierarchies, tables/colonnes
         # de dates. Aucune de ces trois-la n'apparait forcement dans un visuel
         # ou une expression DAX, mais les retirer casse le modele (bug corrige :
-        # des colonnes de relation comme Absenteisme[NNI] ressortaient a tort
+        # des colonnes de relation comme Absences[Matricule] ressortaient a tort
         # "Supprimable" faute d'etre une racine du graphe).
         foreach ($r in @(P $mdl 'relationships' @())) {
             Add-Root (& $K (P $r 'fromTable') (P $r 'fromColumn')) 'relation'

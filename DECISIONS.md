@@ -260,8 +260,8 @@ en conditions réelles.
 
 ## 012 — Colonnes de relation classées à tort « Supprimable » : nouvelles racines structurelles + colonne Motif
 
-**Bug signalé (poste Enedis).** 25 colonnes portant une relation (ex.
-`Absenteisme[NNI]`, `ICOL[NniCA]`, `Plan_de_Prevention[nni_cp]`) ressortaient
+**Bug signalé (poste d'entreprise).** 25 colonnes portant une relation (ex.
+`Absences[Matricule]`, `Contrats[MatriculeCA]`, `Prevention[matricule_cp]`) ressortaient
 `Supprimable` dans `24_Champs_NonUtilises.csv`. Les supprimer aurait cassé le
 modèle : ce sont des clés de relation, jamais posées telles quelles dans un
 visuel, et le graphe de dépendances ne les traitait comme racines dans aucun
@@ -313,8 +313,8 @@ bout sur ce poste via `-BimPath`/`-PbipFolder`/`-SkipDmv`/`-SansOuverture` :
 - après : elles ressortent `Intermediaire - conserver` avec le `Motif`
   attendu (`relation`, `tri`, `hierarchie`, `table de dates`, `categorie
   temporelle`, combinés quand plusieurs s'appliquent), et les deux colonnes
-  réellement inutilisées de la fixture (`ICOL[Commentaire]`,
-  `Plan_de_Prevention[Intitule]`) restent correctement `Supprimable`.
+  réellement inutilisées de la fixture (`Contrats[Commentaire]`,
+  `Prevention[Intitule]`) restent correctement `Supprimable`.
 
 **Limite non couverte par ce test.** La liste de valeurs `DataCategory`
 temporelles au niveau colonne (`Year`, `Quarter`, `Month`, `Day`,
@@ -324,9 +324,9 @@ l'assistant Power BI Desktop — à vérifier sur un poste avec Power BI Desktop
 ouvert et un vrai marquage de table de dates avant de considérer ce point
 acquis.
 
-## 013 — Diagnostic explicite quand ADOMD/MSOLAP échouent (poste Enedis)
+## 013 — Diagnostic explicite quand ADOMD/MSOLAP échouent (poste d'entreprise)
 
-**Constat.** Sur le poste Enedis, aucun `DMV_*.csv` n'est produit — les DMV
+**Constat.** Sur le poste d'entreprise, aucun `DMV_*.csv` n'est produit — les DMV
 échouent silencieusement — alors que le correctif ADOMD (recherche des deux
 noms de DLL, `Microsoft.AnalysisServices.AdomdClient.dll` et
 `Microsoft.PowerBI.AdomdClient.dll`) fonctionne sur poste Store. `Open-AsContext`
@@ -345,7 +345,7 @@ identifier sur le poste concerné laquelle des causes possibles s'applique
 (dossier d'installation non standard, DLL absente, GPO bloquant
 `WindowsApps`, provider MSOLAP non enregistré, etc.).
 
-**Statut.** VÉRIFIÉ sur le poste Enedis (« Indicateur RI ARMA - V2 », sortie
+**Statut.** VÉRIFIÉ sur le poste d'entreprise (rapport réel, sortie
 collée par l'utilisateur) : le journal s'affiche bien et a immédiatement
 identifié la cause précise — voir #014.
 
@@ -355,9 +355,9 @@ seule la syntaxe avait pu être vérifiée
 et le comportement de repli (aucun DMV disponible → analyse textuelle) via le
 test de la décision #012 (`-SkipDmv`).
 
-## 014 — Cause identifiée sur le poste Enedis : `Add-Type` échoue sans détailler `LoaderExceptions`
+## 014 — Cause identifiée sur le poste d'entreprise : `Add-Type` échoue sans détailler `LoaderExceptions`
 
-**Constat (poste Enedis, run réel).** Le journal de la décision #013 a
+**Constat (poste d'entreprise, run réel).** Le journal de la décision #013 a
 immédiatement pointé la cause : les deux DLL `Microsoft.PowerBI.AdomdClient.dll`
 trouvées (`...\Microsoft Power BI Desktop\bin`, version 17.0.31.22, et
 `...\Microsoft Power BI Desktop RS\bin`, version 16.0.109.17 — **ce poste a
@@ -386,14 +386,14 @@ ligne) et une `ReflectionTypeLoadException` synthétique portant une
 `LoaderExceptions` peuplée (→ message principal suivi du détail de la
 `LoaderException`, sortie constatée). `.\tests\Invoke-Tests.ps1` repasse
 après ce changement. **Reste à faire** : relancer l'export sur le poste
-Enedis pour lire le détail réel de la `LoaderExceptions` sous-jacente (la
+d'entreprise pour lire le détail réel de la `LoaderExceptions` sous-jacente (la
 sortie déjà collée date d'avant ce correctif) et en déduire l'action
 corrective (assembly dépendante manquante, version de .NET Framework,
 conflit entre les deux variantes installées, etc.).
 
-## 015 — Cause confirmée sur le poste Enedis : MSAL présent mais non résolu par ADOMD
+## 015 — Cause confirmée sur le poste d'entreprise : MSAL présent mais non résolu par ADOMD
 
-**Constat (poste Enedis, `LoaderExceptions` lue grâce à #014).** La
+**Constat (poste d'entreprise, `LoaderExceptions` lue grâce à #014).** La
 dépendance manquante est `Microsoft.Identity.Client` (MSAL) version 4.65.0.0.
 Or `Microsoft.Identity.Client.dll` existe bien dans le même dossier que
 l'ADOMD (`C:\Program Files\Microsoft Power BI Desktop\bin\`) : ce n'est donc
@@ -467,7 +467,7 @@ version 2.0.0.0 de `Dependency.dll` est placée dans un dossier tiers pointé
 par `$script:AsResolveDir`. Constaté dans un processus PowerShell isolé
 (`-NoProfile`, pour exclure toute assembly déjà chargée en mémoire) :
 - sans gestionnaire enregistré : `FileNotFoundException` (comportement
-  actuel sur poste Enedis) ;
+  actuel sur poste d'entreprise) ;
 - gestionnaire enregistré, `$script:AsResolveDir` pointé vers le dossier
   tiers : l'appel réussit et renvoie la valeur de la version 2.0.0.0, malgré
   le numéro de version demandé (1.0.0.0) différent de celui trouvé — preuve
@@ -485,8 +485,8 @@ PowerShell, la véracité d'une collection (ici `List[string]`) se juge sur son
 `if ($null -ne $script:AsDiag)`. Sans ce test, ce bug serait passé inaperçu
 jusqu'à sa découverte sur un vrai poste, en silence.
 
-**Confirmation finale — VÉRIFIÉ sur poste Enedis (run réel, sortie collée par
-l'utilisateur).** L'export complet sur le rapport « Indicateur RI ARMA - V2 »
+**Confirmation finale — VÉRIFIÉ sur poste d'entreprise (run réel, sortie collée par
+l'utilisateur).** L'export complet sur le rapport réel de référence
 affiche désormais `-> Acces aux DMV : ADOMD.NET
 (C:\Program Files\Microsoft Power BI Desktop\bin\Microsoft.PowerBI.AdomdClient.dll)`
 dès l'étape 1c (donc le gestionnaire a résolu MSAL au tout premier essai, pas
@@ -976,8 +976,8 @@ l'entreprise avec les nouveaux prompts.
 
 ## 029 — JSON pour l'IA à indentation légère ; prompt 1 réduit à `Diagnostic_IA.md`
 
-**Constat (premier essai réel, « Indicateur RI ARMA - V2 »).** L'assistant IA a
-déclaré le `model.json` « tronqué à partir de la table paco_histo » (tables
+**Constat (premier essai sur un rapport réel).** L'assistant IA a
+déclaré le `model.json` « tronqué à partir de la table historique » (tables
 suivantes, relations et rôles absents). Le fichier était complet et valide
 (34 tables, 42 relations, 4 rôles) ; il faisait 500 000 caractères, dont
 253 000 espaces d'alignement produits par `ConvertTo-Json` (PS 5.1), et
@@ -985,18 +985,18 @@ l'assistant a cessé de le lire vers 390 000 caractères.
 
 **Décisions.**
 - `model.json` et `report.json` sont produits en JSON compact puis réindentés à
-  un espace par niveau (`Format-JsonLeger`) : 288 000 caractères pour ARMA,
+  un espace par niveau (`Format-JsonLeger`) : 288 000 caractères pour le rapport de référence,
   contenu vérifié identique.
 - `Diagnostic_IA.md` contient l'inventaire des tables (lignes, colonnes,
   mesures, nature de source) et la liste des pages : le prompt 1 se contente de
   ce seul fichier (environ 4 000 caractères).
 - Faute corrigée dans `Sources_Par_Table.csv` : « Table saisie dans le modèle ».
 
-**Statut.** `TESTÉ` sur le `.bim` réel d'ARMA (régénération en dossier temporaire)
+**Statut.** `TESTÉ` sur le `.bim` réel du rapport de référence (régénération en dossier temporaire)
 et sur fixtures (nouveau test : `model.json` relisible, complet, moins de 30 % de
 blancs). Validé au passage sur l'export réel : poids mémoire renseigné pour
 518 colonnes sur 518, noms de tables lisibles dans `Volumetrie_Propre.csv`.
-`À SURVEILLER` : un modèle environ 1,4 fois plus gros qu'ARMA peut encore
+`À SURVEILLER` : un modèle environ 1,4 fois plus gros que le rapport de référence peut encore
 dépasser la limite de lecture de l'assistant ; l'IA doit alors le signaler (règle 3).
 
 ## 030 — Prompt 11 « Assistant de création » : un prompt conversationnel
