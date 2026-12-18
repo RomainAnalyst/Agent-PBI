@@ -1,5 +1,5 @@
 # src/ui_app.py
-"""Interface graphique (CustomTkinter) d'Agent PBI.
+"""Interface graphique (CustomTkinter) d'APEX, Assistant PBI d'Export et d'eXpertise.
 
 Deux écrans :
 - Accueil : lancer un nouvel export, ou rouvrir un export déjà réalisé ;
@@ -67,11 +67,11 @@ def bouton_principal(parent, texte, commande, largeur=0, hauteur=32):
                          fg_color=ACCENT, hover_color=ACCENT_SURVOL, **options)
 
 
-class AgentPBIApp(ctk.CTk):
+class ApexApp(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        self.title("Agent PBI")
+        self.title("APEX - Assistant PBI d'Export et d'eXpertise")
         hauteur = min(760, self.winfo_screenheight() - 110)  # jamais sous la barre des tâches
         self.geometry(f"1100x{hauteur}+40+20")
         self.minsize(960, 600)
@@ -96,7 +96,11 @@ class AgentPBIApp(ctk.CTk):
     def construire_ecran_accueil(self):
         self.vider()
 
-        ctk.CTkLabel(self.main_container, text="Agent PBI", font=police(24, True)).pack(anchor="w")
+        titre = ctk.CTkFrame(self.main_container, fg_color="transparent")
+        titre.pack(anchor="w")
+        ctk.CTkLabel(titre, text="APEX", font=police(24, True)).pack(side="left")
+        ctk.CTkLabel(titre, text=f"Assistant PBI d'Export et d'eXpertise · v{backend.VERSION}", font=police(13),
+                     text_color=TEXTE_SECONDAIRE).pack(side="left", padx=(10, 0), pady=(6, 0))
         ctk.CTkLabel(
             self.main_container,
             text="Exporte la description complète d'un rapport Power BI (tables, mesures, pages, visuels) "
@@ -409,7 +413,7 @@ if __name__ == "__main__":
     # Lancée par pythonw (sans console) : une erreur au démarrage serait
     # invisible. On l'affiche et on indique le mode console de secours.
     try:
-        app = AgentPBIApp()
+        app = ApexApp()
         app.mainloop()
     except Exception as erreur:
         import traceback
@@ -418,7 +422,7 @@ if __name__ == "__main__":
         racine = tk.Tk()
         racine.withdraw()
         messagebox.showerror(
-            "Agent PBI — erreur au démarrage",
+            "APEX — erreur au démarrage",
             f"L'interface n'a pas pu démarrer : {erreur}\n\n"
             "L'export reste disponible en mode console :\n"
             "src\\Export-PowerBIMetadata-Full.ps1\n\n" + detail[-1500:]

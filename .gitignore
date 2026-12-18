@@ -19,3 +19,6 @@ __pycache__/
 *.pyc
 *.lnk
 .venv/
+
+# Paquets de diffusion (outils\Construire-Release.ps1)
+/dist/

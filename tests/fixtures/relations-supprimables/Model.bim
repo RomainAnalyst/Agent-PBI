@@ -6,12 +6,12 @@
                   "defaultMode":  "import",
                   "tables":  [
                                  {
-                                     "name":  "Absenteisme",
+                                     "name":  "Absences",
                                      "columns":  [
                                                      {
-                                                         "name":  "NNI",
+                                                         "name":  "Matricule",
                                                          "dataType":  "string",
-                                                         "sourceColumn":  "NNI",
+                                                         "sourceColumn":  "Matricule",
                                                          "isHidden":  true
                                                      },
                                                      {
@@ -23,12 +23,12 @@
                                      "measures":  [
                                                       {
                                                           "name":  "NbAbsences",
-                                                          "expression":  "SUM(Absenteisme[NbJours])"
+                                                          "expression":  "SUM(Absences[NbJours])"
                                                       }
                                                   ],
                                      "partitions":  [
                                                         {
-                                                            "name":  "Absenteisme",
+                                                            "name":  "Absences",
                                                             "mode":  "import",
                                                             "source":  {
                                                                            "type":  "m",
@@ -41,9 +41,9 @@
                                      "name":  "Personnel",
                                      "columns":  [
                                                      {
-                                                         "name":  "NNI",
+                                                         "name":  "Matricule",
                                                          "dataType":  "string",
-                                                         "sourceColumn":  "NNI",
+                                                         "sourceColumn":  "Matricule",
                                                          "isHidden":  true
                                                      },
                                                      {
@@ -64,12 +64,12 @@
                                                     ]
                                  },
                                  {
-                                     "name":  "ICOL",
+                                     "name":  "Contrats",
                                      "columns":  [
                                                      {
-                                                         "name":  "NniCA",
+                                                         "name":  "MatriculeCA",
                                                          "dataType":  "string",
-                                                         "sourceColumn":  "NniCA",
+                                                         "sourceColumn":  "MatriculeCA",
                                                          "isHidden":  true
                                                      },
                                                      {
@@ -80,7 +80,7 @@
                                                  ],
                                      "partitions":  [
                                                         {
-                                                            "name":  "ICOL",
+                                                            "name":  "Contrats",
                                                             "mode":  "import",
                                                             "source":  {
                                                                            "type":  "m",
@@ -90,12 +90,12 @@
                                                     ]
                                  },
                                  {
-                                     "name":  "Plan_de_Prevention",
+                                     "name":  "Prevention",
                                      "columns":  [
                                                      {
-                                                         "name":  "nni_cp",
+                                                         "name":  "matricule_cp",
                                                          "dataType":  "string",
-                                                         "sourceColumn":  "nni_cp",
+                                                         "sourceColumn":  "matricule_cp",
                                                          "isHidden":  true
                                                      },
                                                      {
@@ -106,7 +106,7 @@
                                                  ],
                                      "partitions":  [
                                                         {
-                                                            "name":  "Plan_de_Prevention",
+                                                            "name":  "Prevention",
                                                             "mode":  "import",
                                                             "source":  {
                                                                            "type":  "m",
@@ -176,24 +176,24 @@
                   "relationships":  [
                                         {
                                             "name":  "R1",
-                                            "fromTable":  "Absenteisme",
-                                            "fromColumn":  "NNI",
+                                            "fromTable":  "Absences",
+                                            "fromColumn":  "Matricule",
                                             "toTable":  "Personnel",
-                                            "toColumn":  "NNI"
+                                            "toColumn":  "Matricule"
                                         },
                                         {
                                             "name":  "R2",
-                                            "fromTable":  "ICOL",
-                                            "fromColumn":  "NniCA",
+                                            "fromTable":  "Contrats",
+                                            "fromColumn":  "MatriculeCA",
                                             "toTable":  "Personnel",
-                                            "toColumn":  "NNI"
+                                            "toColumn":  "Matricule"
                                         },
                                         {
                                             "name":  "R3",
-                                            "fromTable":  "Plan_de_Prevention",
-                                            "fromColumn":  "nni_cp",
+                                            "fromTable":  "Prevention",
+                                            "fromColumn":  "matricule_cp",
                                             "toTable":  "Personnel",
-                                            "toColumn":  "NNI"
+                                            "toColumn":  "Matricule"
                                         }
                                     ]
               }

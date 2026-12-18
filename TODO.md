@@ -52,7 +52,7 @@ ASCII uniquement. Chaque correctif est couvert par `tests/Invoke-Tests.ps1`.
 
 ## Hors périmètre pour l'instant (à valider plus tard)
 
-- B7 (plusieurs fenêtres Power BI), B8 (masquage des e-mails RLS et des chaînes de connexion), B9, B10
+- B7 (plusieurs fenêtres Power BI), B9, B10 (B8, masquage : fait, voir `DECISIONS.md` #032)
 - Suppression du dossier `.venv/` en double et abîmé
 
 ## D. Interface : parcours utilisateur (04/12)
@@ -81,18 +81,18 @@ ASCII uniquement. Chaque correctif est couvert par `tests/Invoke-Tests.ps1`.
 
 ## À valider sur le poste professionnel (avant lundi)
 
-- [x] V1. Export réel avec Power BI Desktop ouvert : validé sur « Indicateur RI ARMA - V2 »
+- [x] V1. Export réel avec Power BI Desktop ouvert : validé sur un rapport réel de référence
       (518 colonnes sur 518 avec un poids, noms de tables lisibles dans `Volumetrie_Propre.csv`).
 - [ ] V2. Même export avec Power BI Desktop for Report Server.
-- [x] V3. Prompt 1 (Diagnostic express) testé sur ARMA : chiffres conformes au diagnostic, aucun objet
+- [x] V3. Prompt 1 (Diagnostic express) testé sur le rapport de référence : chiffres conformes au diagnostic, aucun objet
       inventé, rôle du rapport compris, risque RLS sur les tables sans relation détecté. Retouches de
       forme appliquées (F4) ; un dernier essai rapide est conseillé avant lundi.
-- [x] V4. Prompt 2 (Alléger le modèle) sur ARMA : réponse jugée de bonne qualité.
-- [ ] V5. Prompt 5 (Documenter le modèle) sur ARMA (vérifie que le `model.json` allégé est lu en entier).
+- [x] V4. Prompt 2 (Alléger le modèle) sur le rapport de référence : réponse jugée de bonne qualité.
+- [ ] V5. Prompt 5 (Documenter le modèle) sur le rapport de référence (vérifie que le `model.json` allégé est lu en entier).
 - [x] V6. Prompt 11 (Assistant de création) testé : répond sur n'importe quelle métadonnée du modèle
       et génère du DAX simple qui tient compte des relations.
 
-## Points à présenter au comité (issus de l'essai ARMA)
+## Points à présenter au comité (issus de l'essai sur le rapport de référence)
 
 - Gain chiffré : 73 995 Ko supprimables sur 98 535 Ko de colonnes (75 %), 314 colonnes et 32 mesures.
 - Fiabilité : chiffres calculés par l'outil (DMV), repris sans erreur par l'IA.

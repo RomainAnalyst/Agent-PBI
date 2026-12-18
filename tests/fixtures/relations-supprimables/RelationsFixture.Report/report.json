@@ -13,7 +13,7 @@
                                                       "z":  0,
                                                       "width":  400,
                                                       "height":  300,
-                                                      "config":  "{\"name\":\"VisTable1\",\"singleVisual\":{\"visualType\":\"tableEx\",\"projections\":{\"Values\":[{\"queryRef\":\"Personnel.Nom\"},{\"queryRef\":\"Absenteisme.NbAbsences\"},{\"queryRef\":\"Calendrier.Date\"},{\"queryRef\":\"Calendrier.MoisNom\"}]}}}"
+                                                      "config":  "{\"name\":\"VisTable1\",\"singleVisual\":{\"visualType\":\"tableEx\",\"projections\":{\"Values\":[{\"queryRef\":\"Personnel.Nom\"},{\"queryRef\":\"Absences.NbAbsences\"},{\"queryRef\":\"Calendrier.Date\"},{\"queryRef\":\"Calendrier.MoisNom\"}]}}}"
                                                   }
                                               ]
                      }

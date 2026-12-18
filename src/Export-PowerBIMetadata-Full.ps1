@@ -19,6 +19,11 @@
     N'affiche pas le menu interactif de choix de prompt a la fin (utilise pour
     les executions automatisees, ex. tests\Invoke-Tests.ps1).
 
+.PARAMETER SansMasquage
+    Desactive le masquage des donnees personnelles (e-mails, membres des roles
+    RLS) et des secrets de connexion. A reserver a un usage strictement local :
+    les exports ne doivent alors pas etre transmis a un assistant IA.
+
 .PARAMETER FichierResultat
     Si fourni, le chemin complet du dossier de sortie y est ecrit (UTF-8 sans
     BOM) une fois l'export termine avec succes. Le fichier est supprime au
@@ -45,6 +50,7 @@ param(
     [switch]$SkipDmv,
     [switch]$SansOuverture,
     [switch]$SansMenu,
+    [switch]$SansMasquage,
     [string]$FichierResultat   = ""
 )
 
@@ -88,7 +94,7 @@ function Get-ErrDetail { param($Ex)
 # ADOMD.NET reference des assemblies satellites (ex. Microsoft.Identity.Client,
 # alias MSAL) que le probing .NET standard ne trouve pas quand elles sont a
 # cote de la DLL ADOMD plutot que dans le GAC ou le dossier de l'executable
-# hote. VERIFIE : cas constate sur poste Enedis (Add-Type sur l'ADOMD echoue
+# hote. VERIFIE : cas constate sur poste d'entreprise (Add-Type sur l'ADOMD echoue
 # avec une ReflectionTypeLoadException faute de resoudre MSAL 4.65.0.0, alors
 # que Microsoft.Identity.Client.dll est bien present dans le meme dossier).
 # Ce gestionnaire la fournit en la cherchant dans $script:AsResolveDir (mis a
@@ -112,7 +118,7 @@ function Register-AsResolveHandler {
         if ($candidats.Count -eq 0) { return $null }
         try {
             # LoadFrom tolere un numero de version different de celui demande --
-            # ADOMD s'en contente generalement (cas MSAL constate sur poste Enedis).
+            # ADOMD s'en contente generalement (cas MSAL constate sur poste d'entreprise).
             $asm = [System.Reflection.Assembly]::LoadFrom($candidats[0])
             # PIEGE PS : "if ($script:AsDiag)" sur une List[string] VIDE vaut
             # $false (verite d'une collection = son Count, pas sa nullite) --
@@ -132,7 +138,7 @@ function Register-AsResolveHandler {
 function Open-AsContext { param([string]$Port)
 
     # $script:AsDiag journalise chaque chemin/provider essaye et pourquoi il a
-    # echoue, pour diagnostiquer un poste (ex. Enedis) ou aucun backend ne
+    # echoue, pour diagnostiquer un poste (ex. poste d'entreprise) ou aucun backend ne
     # repond alors que le correctif ADOMD fonctionne sur un autre poste (Store).
     # NON TESTE sur poste Report Server : dossier d'installation issu de la
     # documentation Microsoft, aucun poste disponible pour le confirmer.
@@ -202,7 +208,7 @@ function Open-AsContext { param([string]$Port)
         $dllDir = Split-Path $dll.FullName -Parent
 
         # MSAL (Microsoft.Identity.Client) : dependance d'ADOMD non resolue par
-        # le probing standard sur certains postes (Enedis) alors qu'elle est
+        # le probing standard sur certains postes d'entreprise alors qu'elle est
         # bien presente a cote de l'ADOMD. Journalise sa version pour comparer
         # a celle demandee au chargement (visible dans le message d'echec).
         $msal = Get-ChildItem $dllDir -Filter "Microsoft.Identity.Client.dll" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -274,6 +280,59 @@ function Invoke-AsQuery { param($Ctx, [string]$Query)
 function Close-AsContext { param($Ctx)
     if ($null -eq $Ctx) { return }
     try { $Ctx.Conn.Close() } catch { }
+}
+
+# ==================================================================
+# Masquage des donnees personnelles et des secrets (actif par defaut)
+# ==================================================================
+# Les exports sont faits pour etre transmis a un assistant IA : ils ne
+# doivent contenir ni adresse e-mail, ni compte de membre RLS, ni mot de
+# passe de chaine de connexion. Le masquage est applique au texte du .bim
+# avant analyse (donc a tous les CSV et JSON qui en derivent), puis a
+# chaque fichier texte produit (couche rapport, DMV). Un meme identifiant
+# recoit toujours le meme pseudonyme dans tous les fichiers d'un export :
+# le lien entre un membre RLS et un filtre DAX qui le cite est conserve.
+# Desactivable par -SansMasquage, pour un usage strictement local.
+$script:Pseudos = @{}
+$script:SuffixePseudo = '@masque.invalid'   # domaine reserve (RFC 2606)
+$script:RegexEmail  = New-Object System.Text.RegularExpressions.Regex('(?i)\b[a-z0-9._%+\-]+@[a-z0-9\-]+(?:\.[a-z0-9\-]+)*\.[a-z]{2,}\b')
+$script:RegexMembre = New-Object System.Text.RegularExpressions.Regex('("memberName"\s*:\s*")((?:[^"\\]|\\.)*)(")')
+$script:RegexIdMembre = New-Object System.Text.RegularExpressions.Regex('("memberId"\s*:\s*")((?:[^"\\]|\\.)*)(")')
+$script:RegexSecret = New-Object System.Text.RegularExpressions.Regex('(?i)(?<=^|[;"''\s])(password|pwd|user id|userid|uid|accountkey|sharedaccesssignature)(\s*=\s*)[^;"''\\\r\n]*')   # sans "\" : dans le JSON, il echappe le guillemet de fin
+
+function Get-Pseudonyme { param([string]$Valeur)
+    if ($Valeur.EndsWith($script:SuffixePseudo)) { return $Valeur }
+    $cle = $Valeur.ToLowerInvariant()
+    if (-not $script:Pseudos.ContainsKey($cle)) {
+        $script:Pseudos[$cle] = "utilisateur_$($script:Pseudos.Count + 1)$($script:SuffixePseudo)"
+    }
+    return $script:Pseudos[$cle]
+}
+
+function Protect-Texte { param([string]$Texte)
+    if (-not $Texte) { return $Texte }
+    # 1. Membres des roles RLS, quel que soit leur format (e-mail, DOMAINE\compte).
+    $Texte = $script:RegexMembre.Replace($Texte, [System.Text.RegularExpressions.MatchEvaluator] {
+        param($m) $m.Groups[1].Value + (Get-Pseudonyme $m.Groups[2].Value) + $m.Groups[3].Value })
+    $Texte = $script:RegexIdMembre.Replace($Texte, '$1***$3')
+    # 2. Adresses e-mail partout ailleurs (filtres DAX, descriptions, Power Query, rapport).
+    $Texte = $script:RegexEmail.Replace($Texte, [System.Text.RegularExpressions.MatchEvaluator] {
+        param($m) Get-Pseudonyme $m.Value })
+    # 3. Identifiants et mots de passe des chaines de connexion.
+    $Texte = $script:RegexSecret.Replace($Texte, '$1$2***')
+    return $Texte
+}
+
+# Reecrit un fichier produit avec son contenu masque, en conservant son
+# encodage (BOM UTF-8 present ou non : Excel en a besoin pour les CSV).
+function Protect-Fichier { param([string]$Chemin)
+    $octets = [System.IO.File]::ReadAllBytes($Chemin)
+    $bom = ($octets.Length -ge 3 -and $octets[0] -eq 0xEF -and $octets[1] -eq 0xBB -and $octets[2] -eq 0xBF)
+    $texte = [System.Text.Encoding]::UTF8.GetString($octets, $(if ($bom) { 3 } else { 0 }), $octets.Length - $(if ($bom) { 3 } else { 0 }))
+    $masque = Protect-Texte $texte
+    if ($masque -cne $texte) {
+        [System.IO.File]::WriteAllText($Chemin, $masque, (New-Object System.Text.UTF8Encoding($bom)))
+    }
 }
 
 # ==================================================================
@@ -417,6 +476,7 @@ $FichiersProduits = @(
     "$ReportName.model.json", "$ReportName.report.json",
     'Resume.md', 'Prompt_Choisi.txt'
 )
+$BimFourni = [bool]$BimPath
 if (-not $BimPath) { $FichiersProduits += "$ReportName.bim" }
 $verrouilles = @()
 foreach ($nomFichier in $FichiersProduits) {
@@ -561,6 +621,12 @@ if (-not (Test-Path $BimPath)) {
 Write-Host "-> Analyse du fichier .bim..." -ForegroundColor Cyan
 
 $json = [System.IO.File]::ReadAllText($BimPath, [System.Text.Encoding]::UTF8) -replace '^\uFEFF',''
+if (-not $SansMasquage) {
+    $json = Protect-Texte $json
+    # Le .bim genere par Tabular Editor est reecrit masque ; un -BimPath
+    # fourni par l'utilisateur n'est jamais modifie.
+    if (-not $BimFourni) { [System.IO.File]::WriteAllText($BimPath, $json, (New-Object System.Text.UTF8Encoding($false))) }
+}
 
 # JavaScriptSerializer rend des Dictionary<string,object> : on les reconvertit en
 # PSCustomObject pour homogeneiser avec la sortie de ConvertFrom-Json.
@@ -1416,7 +1482,7 @@ if (-not $SkipDmv -and $port) {
         Write-Host "-> DMV ignorees : ni ADOMD.NET ni le provider MSOLAP n'ont repondu." -ForegroundColor DarkYellow
         Write-Host "   Le graphe de dependances sera deduit du texte des expressions." -ForegroundColor DarkYellow
         # Diagnostic pour identifier la variante en cause sur un poste ou ce
-        # correctif ne suffit pas (ex. Enedis) alors qu'il fonctionne ailleurs
+        # correctif ne suffit pas (ex. poste d'entreprise) alors qu'il fonctionne ailleurs
         # (ex. variante Store) : chemins/DLL/providers essayes et raison de
         # chaque echec.
         if ($script:AsDiag -and $script:AsDiag.Count -gt 0) {
@@ -1889,7 +1955,7 @@ if (-not $SkipReport) {
         # Racines structurelles : relations, tri, hierarchies, tables/colonnes
         # de dates. Aucune de ces trois-la n'apparait forcement dans un visuel
         # ou une expression DAX, mais les retirer casse le modele (bug corrige :
-        # des colonnes de relation comme Absenteisme[NNI] ressortaient a tort
+        # des colonnes de relation comme Absences[Matricule] ressortaient a tort
         # "Supprimable" faute d'etre une racine du graphe).
         foreach ($r in @(P $mdl 'relationships' @())) {
             Add-Root (& $K (P $r 'fromTable') (P $r 'fromColumn')) 'relation'
@@ -2359,6 +2425,22 @@ try {
 } catch { Write-Host "   (Diagnostic_IA.md non produit : $($_.Exception.Message))" -ForegroundColor DarkYellow }
 
 # ==================================================================
+# Masquage des fichiers produits hors .bim (couche rapport, DMV)
+# ==================================================================
+if (-not $SansMasquage) {
+    foreach ($nomFichier in $FichiersProduits) {
+        $cible = Join-Path $OutputFolder $nomFichier
+        if ($nomFichier -match '\.(csv|json|md|svg|bim|txt)$' -and (Test-Path -LiteralPath $cible)) {
+            try { Protect-Fichier $cible }
+            catch { Write-Host "ATTENTION : masquage impossible pour $nomFichier ($($_.Exception.Message))" -ForegroundColor DarkYellow }
+        }
+    }
+    Write-Host "-> Donnees personnelles masquees : $($script:Pseudos.Count) identifiant(s) remplace(s) par un pseudonyme." -ForegroundColor Green
+} else {
+    Write-Host "-> ATTENTION : masquage desactive (-SansMasquage). Ne transmettez pas ces fichiers a un assistant IA." -ForegroundColor DarkYellow
+}
+
+# ==================================================================
 # Bilan
 # ==================================================================
 $sw.Stop()
@@ -2386,6 +2468,14 @@ $resume = New-Object System.Text.StringBuilder
 [void]$resume.AppendLine("- Mesures : $($props['NbMesures'])")
 [void]$resume.AppendLine("- Relations : $($props['NbRelations'])")
 [void]$resume.AppendLine("- Roles RLS : $($props['NbRoles'])")
+[void]$resume.AppendLine("")
+[void]$resume.AppendLine("## Confidentialite")
+if ($SansMasquage) {
+    [void]$resume.AppendLine("- ATTENTION : masquage desactive. Ces fichiers peuvent contenir des e-mails et des identifiants : ne pas les transmettre a un assistant IA.")
+} else {
+    [void]$resume.AppendLine("- Donnees personnelles masquees : $($script:Pseudos.Count) identifiant(s) (e-mails, membres RLS) remplace(s) par utilisateur_N$($script:SuffixePseudo).")
+    [void]$resume.AppendLine("- Identifiants et mots de passe des chaines de connexion remplaces par ***.")
+}
 if ($rowPages.Count -gt 0 -or $rowVis.Count -gt 0) {
     [void]$resume.AppendLine("")
     [void]$resume.AppendLine("## Rapport")
